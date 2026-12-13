@@ -110,6 +110,9 @@ Generated from the source tree. Paths are relative to the repository root.
 | `android/app/src/main/java/com/Passkalchannel/v36_Feedback.kt` | v36: "Send feedback": up to 600 characters and at most one picture, once every 3 days per account (the server decides; the screen only says "you sent feedback today"). |
 | `android/app/src/main/java/com/Passkalchannel/v36_StoriesBar.kt` | v36: the stories row at the top of the channel list (as in Telegram): one circle per joined channel (private ones included) that has a story now, unseen first. |
 | `android/app/src/main/java/com/Passkalchannel/v36_Warm.kt` | v36: what the start screen warms besides the channels' posts: the message lists of channels you run (so the inbox opens filled) and the stories of the channels you joined (the row at the top of the list). |
+| `android/app/src/main/java/com/Passkalchannel/v37_PostLink.kt` | v37: a post's own link (passkalcom.web.app/p/<code>): "Copy post link" in the post's menu asks the server for the post's random code (made once, the same afterwards). |
+| `android/app/src/main/java/com/Passkalchannel/v37_Round.kt` | v37: round video messages like Telegram: a circle in the channel that plays muted by itself once downloaded; a tap plays it with sound inside the circle (a white ring shows where it is, a finger on the ring moves it), another tap pauses. |
+| `android/app/src/main/java/com/Passkalchannel/v38_Stickers.kt` | v38: Passkal's stickers (in the app's assets): a sheet from the bottom with the packs on top and their stickers below; a tap sends the sticker as a normal picture (not an emoji). |
 | `android/app/src/main/java/com/Passkalchannel/v3_Channel.kt` | Channel screen v3: curved message bubbles, tap / long press a message for the Monogram menu (no trash button), the subscriber number rolls when you join, swipe-away snackbars, photo sheet with the new editor. |
 | `android/app/src/main/java/com/Passkalchannel/v3_ChannelScreens.kt` | Channel info v3 (no ID row, subscriber number rolls on Join / Leave, swipe-away snackbar) and New / Edit channel v3: step 1 photo + name + description → arrow → step 2 Public (username) or Private (invite link, with "Revoke link": the old link stops working, a new random one is made). |
 | `android/app/src/main/java/com/Passkalchannel/v3_Crop.kt` | Crop area v3 (copy of CropView with three changes): lighter shade outside the frame, the frame stays exactly where you drag it (no jump back), and a bigger 32dp grab zone for edges / corners. |
@@ -146,7 +149,7 @@ Generated from the source tree. Paths are relative to the repository root.
 | `android/app/src/main/res/values/colors.xml` | Android resource values (theme, colours, strings needed by the system). |
 | `android/app/src/main/res/values/strings.xml` | Android resource values (theme, colours, strings needed by the system). |
 | `android/app/src/main/res/values/styles.xml` | Android resource values (theme, colours, strings needed by the system). |
-| `android/app/src/main/res/drawable/` (77 files) | Vector icon or shape drawable used by the app. |
+| `android/app/src/main/res/drawable/` (78 files) | Vector icon or shape drawable used by the app. |
 | `android/app/src/main/res/drawable-xhdpi/` (1 files) | Vector icon or shape drawable used by the app. |
 | `android/app/src/main/res/mipmap-anydpi-v26/` (2 files) | Launcher icon (the origami bird). |
 | `android/app/src/main/res/mipmap-hdpi/` (2 files) | Launcher icon (the origami bird). |
@@ -175,6 +178,146 @@ Generated from the source tree. Paths are relative to the repository root.
 | `android/app/src/main/assets/fonts/Tajawal-Medium.ttf` | Bundled Arabic/Latin font. |
 | `android/app/src/main/assets/fonts/Tajawal-Regular.ttf` | Bundled Arabic/Latin font. |
 | `android/app/src/main/assets/px/pk.bin` | Packed animated emoji (Passkal emoji pack). |
+| `android/app/src/main/assets/stickers/p01/01.webp` | - |
+| `android/app/src/main/assets/stickers/p01/02.webp` | - |
+| `android/app/src/main/assets/stickers/p01/03.webp` | - |
+| `android/app/src/main/assets/stickers/p01/04.webp` | - |
+| `android/app/src/main/assets/stickers/p01/05.webp` | - |
+| `android/app/src/main/assets/stickers/p01/06.webp` | - |
+| `android/app/src/main/assets/stickers/p01/07.webp` | - |
+| `android/app/src/main/assets/stickers/p01/08.webp` | - |
+| `android/app/src/main/assets/stickers/p01/09.webp` | - |
+| `android/app/src/main/assets/stickers/p01/10.webp` | - |
+| `android/app/src/main/assets/stickers/p02/01.webp` | - |
+| `android/app/src/main/assets/stickers/p02/02.webp` | - |
+| `android/app/src/main/assets/stickers/p02/03.webp` | - |
+| `android/app/src/main/assets/stickers/p02/04.webp` | - |
+| `android/app/src/main/assets/stickers/p02/05.webp` | - |
+| `android/app/src/main/assets/stickers/p02/06.webp` | - |
+| `android/app/src/main/assets/stickers/p02/07.webp` | - |
+| `android/app/src/main/assets/stickers/p02/08.webp` | - |
+| `android/app/src/main/assets/stickers/p02/09.webp` | - |
+| `android/app/src/main/assets/stickers/p02/10.webp` | - |
+| `android/app/src/main/assets/stickers/p03/01.webp` | - |
+| `android/app/src/main/assets/stickers/p03/02.webp` | - |
+| `android/app/src/main/assets/stickers/p03/03.webp` | - |
+| `android/app/src/main/assets/stickers/p03/04.webp` | - |
+| `android/app/src/main/assets/stickers/p03/05.webp` | - |
+| `android/app/src/main/assets/stickers/p03/06.webp` | - |
+| `android/app/src/main/assets/stickers/p03/07.webp` | - |
+| `android/app/src/main/assets/stickers/p03/08.webp` | - |
+| `android/app/src/main/assets/stickers/p03/09.webp` | - |
+| `android/app/src/main/assets/stickers/p03/10.webp` | - |
+| `android/app/src/main/assets/stickers/p04/01.webp` | - |
+| `android/app/src/main/assets/stickers/p04/02.webp` | - |
+| `android/app/src/main/assets/stickers/p04/03.webp` | - |
+| `android/app/src/main/assets/stickers/p04/04.webp` | - |
+| `android/app/src/main/assets/stickers/p04/05.webp` | - |
+| `android/app/src/main/assets/stickers/p04/06.webp` | - |
+| `android/app/src/main/assets/stickers/p04/07.webp` | - |
+| `android/app/src/main/assets/stickers/p04/08.webp` | - |
+| `android/app/src/main/assets/stickers/p04/09.webp` | - |
+| `android/app/src/main/assets/stickers/p04/10.webp` | - |
+| `android/app/src/main/assets/stickers/p05/01.webp` | - |
+| `android/app/src/main/assets/stickers/p05/02.webp` | - |
+| `android/app/src/main/assets/stickers/p05/03.webp` | - |
+| `android/app/src/main/assets/stickers/p05/04.webp` | - |
+| `android/app/src/main/assets/stickers/p05/05.webp` | - |
+| `android/app/src/main/assets/stickers/p05/06.webp` | - |
+| `android/app/src/main/assets/stickers/p05/07.webp` | - |
+| `android/app/src/main/assets/stickers/p05/08.webp` | - |
+| `android/app/src/main/assets/stickers/p05/09.webp` | - |
+| `android/app/src/main/assets/stickers/p05/10.webp` | - |
+| `android/app/src/main/assets/stickers/p06/01.webp` | - |
+| `android/app/src/main/assets/stickers/p06/02.webp` | - |
+| `android/app/src/main/assets/stickers/p06/03.webp` | - |
+| `android/app/src/main/assets/stickers/p06/04.webp` | - |
+| `android/app/src/main/assets/stickers/p06/05.webp` | - |
+| `android/app/src/main/assets/stickers/p06/06.webp` | - |
+| `android/app/src/main/assets/stickers/p06/07.webp` | - |
+| `android/app/src/main/assets/stickers/p06/08.webp` | - |
+| `android/app/src/main/assets/stickers/p06/09.webp` | - |
+| `android/app/src/main/assets/stickers/p06/10.webp` | - |
+| `android/app/src/main/assets/stickers/p07/01.webp` | - |
+| `android/app/src/main/assets/stickers/p07/02.webp` | - |
+| `android/app/src/main/assets/stickers/p07/03.webp` | - |
+| `android/app/src/main/assets/stickers/p07/04.webp` | - |
+| `android/app/src/main/assets/stickers/p07/05.webp` | - |
+| `android/app/src/main/assets/stickers/p07/06.webp` | - |
+| `android/app/src/main/assets/stickers/p07/07.webp` | - |
+| `android/app/src/main/assets/stickers/p07/08.webp` | - |
+| `android/app/src/main/assets/stickers/p07/09.webp` | - |
+| `android/app/src/main/assets/stickers/p07/10.webp` | - |
+| `android/app/src/main/assets/stickers/p08/01.webp` | - |
+| `android/app/src/main/assets/stickers/p08/02.webp` | - |
+| `android/app/src/main/assets/stickers/p08/03.webp` | - |
+| `android/app/src/main/assets/stickers/p08/04.webp` | - |
+| `android/app/src/main/assets/stickers/p08/05.webp` | - |
+| `android/app/src/main/assets/stickers/p08/06.webp` | - |
+| `android/app/src/main/assets/stickers/p08/07.webp` | - |
+| `android/app/src/main/assets/stickers/p08/08.webp` | - |
+| `android/app/src/main/assets/stickers/p08/09.webp` | - |
+| `android/app/src/main/assets/stickers/p08/10.webp` | - |
+| `android/app/src/main/assets/stickers/p09/01.webp` | - |
+| `android/app/src/main/assets/stickers/p09/02.webp` | - |
+| `android/app/src/main/assets/stickers/p09/03.webp` | - |
+| `android/app/src/main/assets/stickers/p09/04.webp` | - |
+| `android/app/src/main/assets/stickers/p09/05.webp` | - |
+| `android/app/src/main/assets/stickers/p09/06.webp` | - |
+| `android/app/src/main/assets/stickers/p09/07.webp` | - |
+| `android/app/src/main/assets/stickers/p09/08.webp` | - |
+| `android/app/src/main/assets/stickers/p09/09.webp` | - |
+| `android/app/src/main/assets/stickers/p09/10.webp` | - |
+| `android/app/src/main/assets/stickers/p10/01.webp` | - |
+| `android/app/src/main/assets/stickers/p10/02.webp` | - |
+| `android/app/src/main/assets/stickers/p10/03.webp` | - |
+| `android/app/src/main/assets/stickers/p10/04.webp` | - |
+| `android/app/src/main/assets/stickers/p10/05.webp` | - |
+| `android/app/src/main/assets/stickers/p10/06.webp` | - |
+| `android/app/src/main/assets/stickers/p10/07.webp` | - |
+| `android/app/src/main/assets/stickers/p10/08.webp` | - |
+| `android/app/src/main/assets/stickers/p10/09.webp` | - |
+| `android/app/src/main/assets/stickers/p10/10.webp` | - |
+| `android/app/src/main/assets/stickers/p11/01.webp` | - |
+| `android/app/src/main/assets/stickers/p11/02.webp` | - |
+| `android/app/src/main/assets/stickers/p11/03.webp` | - |
+| `android/app/src/main/assets/stickers/p11/04.webp` | - |
+| `android/app/src/main/assets/stickers/p11/05.webp` | - |
+| `android/app/src/main/assets/stickers/p11/06.webp` | - |
+| `android/app/src/main/assets/stickers/p11/07.webp` | - |
+| `android/app/src/main/assets/stickers/p11/08.webp` | - |
+| `android/app/src/main/assets/stickers/p11/09.webp` | - |
+| `android/app/src/main/assets/stickers/p11/10.webp` | - |
+| `android/app/src/main/assets/stickers/p12/01.webp` | - |
+| `android/app/src/main/assets/stickers/p12/02.webp` | - |
+| `android/app/src/main/assets/stickers/p12/03.webp` | - |
+| `android/app/src/main/assets/stickers/p12/04.webp` | - |
+| `android/app/src/main/assets/stickers/p12/05.webp` | - |
+| `android/app/src/main/assets/stickers/p12/06.webp` | - |
+| `android/app/src/main/assets/stickers/p12/07.webp` | - |
+| `android/app/src/main/assets/stickers/p12/08.webp` | - |
+| `android/app/src/main/assets/stickers/p12/09.webp` | - |
+| `android/app/src/main/assets/stickers/p12/10.webp` | - |
+| `android/app/src/main/assets/stickers/p13/01.webp` | - |
+| `android/app/src/main/assets/stickers/p13/02.webp` | - |
+| `android/app/src/main/assets/stickers/p13/03.webp` | - |
+| `android/app/src/main/assets/stickers/p13/04.webp` | - |
+| `android/app/src/main/assets/stickers/p13/05.webp` | - |
+| `android/app/src/main/assets/stickers/p13/06.webp` | - |
+| `android/app/src/main/assets/stickers/p13/07.webp` | - |
+| `android/app/src/main/assets/stickers/p13/08.webp` | - |
+| `android/app/src/main/assets/stickers/p13/09.webp` | - |
+| `android/app/src/main/assets/stickers/p13/10.webp` | - |
+| `android/app/src/main/assets/stickers/p14/01.webp` | - |
+| `android/app/src/main/assets/stickers/p14/02.webp` | - |
+| `android/app/src/main/assets/stickers/p14/03.webp` | - |
+| `android/app/src/main/assets/stickers/p14/04.webp` | - |
+| `android/app/src/main/assets/stickers/p14/05.webp` | - |
+| `android/app/src/main/assets/stickers/p14/06.webp` | - |
+| `android/app/src/main/assets/stickers/p14/07.webp` | - |
+| `android/app/src/main/assets/stickers/p14/08.webp` | - |
+| `android/app/src/main/assets/stickers/p14/09.webp` | - |
+| `android/app/src/main/assets/stickers/p14/10.webp` | - |
 | `android/app/src/main/assets/wallpapers/` (12 files) | Chat background image (dark / light). |
 
 ## Android app: packed data
@@ -221,6 +364,7 @@ Generated from the source tree. Paths are relative to the repository root.
 | `server/worker/src/p23_legal.js` | v35: the privacy policy and terms of use of 10 December 2026 (Arabic + English) Served until the dashboard saves a newer text (then the saved one wins, as before). |
 | `server/worker/src/p24_load.js` | v36: counters off KV (no daily write cap, no "one write per second per key") Rate limits, upload slots and "busy" marks live in a few Durable Objects (the same class as the rooms, under the names lim-0 … lim-7). |
 | `server/worker/src/p25_feedback.js` | v36: feedback (app and website) The app: up to 600 characters and at most one picture, once every 3 days per account. |
+| `server/worker/src/p26_postlinks.js` | v37: post links (passkalcom.web.app/p/<code>) |
 | `server/worker/src/p2_accounts.js` | accounts & sign-in |
 | `server/worker/src/p3_channels.js` | channels |
 | `server/worker/src/p4_bans.js` | bans: 3 days to change our mind, then everything goes Ban: signed out at once; the key, the phone id and (network + phone model together) can't sign in or make accounts; the channels show "deleted for breaking the rules" to everyone; nothing is deleted yet (that is the 3-day backup) and the channel |
@@ -257,6 +401,8 @@ Generated from the source tree. Paths are relative to the repository root.
 | `web/.firebaserc` | Firebase project alias used by the deploy command. |
 | `web/firebase.json` | Firebase Hosting configuration: routes, security headers (CSP), caching. |
 | `web/public/404.html` | Page shown for unknown addresses. |
+| `web/public/PasskalBugs/index.html` | - |
+| `web/public/Thankspasskal/index.html` | - |
 | `web/public/assets/apple-touch-icon.png` | Logo or icon image used by the website. |
 | `web/public/assets/channel.js` | Public channel preview page (/c/name): loads the channel and offers to open the app. |
 | `web/public/assets/download.js` | Download page logic: reads the latest APK details from the server. |
@@ -269,9 +415,11 @@ Generated from the source tree. Paths are relative to the repository root.
 | `web/public/assets/mark-light.svg` | Logo or icon image used by the website. |
 | `web/public/assets/mark.svg` | Logo or icon image used by the website. |
 | `web/public/assets/og.png` | Logo or icon image used by the website. |
+| `web/public/assets/post.js` | - |
 | `web/public/assets/privacy.js` | Loads and shows the privacy policy and terms from the server. |
 | `web/public/assets/site.css` | Shared style of the public website pages. |
 | `web/public/assets/site.js` | Language switch (Arabic / English), side menu and the website feedback form. |
+| `web/public/assets/thanks.js` | - |
 | `web/public/c/index.html` | Public channel preview page. |
 | `web/public/download/index.html` | Direct APK download page. |
 | `web/public/favicon.png` | Website tab icon. |
@@ -280,6 +428,7 @@ Generated from the source tree. Paths are relative to the repository root.
 | `web/public/opensource/os.css` | Open-source page of the website (code viewer and notices). |
 | `web/public/opensource/os.js` | Open-source page of the website (code viewer and notices). |
 | `web/public/opensource/tree.json` | Open-source page of the website (code viewer and notices). |
+| `web/public/p/index.html` | - |
 | `web/public/passkalpay/index.html` | Payment instructions page for ads. |
 | `web/public/passkalpay/pay.css` | Payment instructions page for ads. |
 | `web/public/passkalpay/pay.js` | Payment instructions page for ads. |

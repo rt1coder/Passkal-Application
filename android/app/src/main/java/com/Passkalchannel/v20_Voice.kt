@@ -497,6 +497,7 @@ object VoicePlayer {
             return
         }
         stop()
+        RoundPlayer.stop()
         try {
             val p = MediaPlayer()
             p.setDataSource(path)

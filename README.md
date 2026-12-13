@@ -66,6 +66,25 @@ All app texts live in two Python tables (`android/tools/texts.py`, `android/tool
 - `docs/THIRD_PARTY.md`: libraries, fonts and their licences.
 - `docs/DEPLOY.md`: what each service needs (bindings, secrets, variables) to run.
 
+## Contributing
+
+Suggestions and improvements from other developers are welcome. Open an issue or a pull request, or write to **Passkal_GitHub@live.com** (this address is for GitHub and developers). See `CONTRIBUTING.md`.
+
+## Security and Bug Bounty
+
+Found a vulnerability? Please don't disclose it publicly. Report it to **Passkalvuln@live.com**. Rewards range from $100 to $500 for serious reports. Details: https://passkalcom.web.app/PasskalBugs. Researchers who report valid issues are listed at https://passkalcom.web.app/Thankspasskal and featured in the Passkal channel @Thankspasskal. See `SECURITY.md`.
+
+## Links
+
+- Website: https://passkalcom.web.app
+- Official Passkal channel: https://passkalcom.web.app/c/ThePsskal
+- GitHub: https://github.com/rt1coder/Passkal-Application
+- X (Twitter): https://x.com/PasskalAppk
+
+## Thanks
+
+A personal note from the developer to Anthropic and Claude is in `THANKS.md`.
+
 ## Licence
 
-No licence has been chosen yet by the owner. Until a `LICENSE` file is added, the code is published for reading and review only; all rights are reserved by the owner. Third-party components keep their own licences (see `docs/THIRD_PARTY.md`).
+Passkal is released under the Passkal Attribution Licence (see `LICENSE`). You may use, change and build on this code, including in your own projects, as long as you credit Passkal: keep the notice in your project's assets/credits (for example an `assets/` credits file or an About screen) and link to the official website and this GitHub repository. Third-party components keep their own licences (see `docs/THIRD_PARTY.md`).

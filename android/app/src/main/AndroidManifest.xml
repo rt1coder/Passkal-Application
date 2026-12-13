@@ -263,12 +263,14 @@
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="passkal" android:host="c" />
+        <data android:scheme="passkal" android:host="p" />
     </intent-filter>
     <intent-filter android:autoVerify="true">
         <action android:name="android.intent.action.VIEW" />
         <category android:name="android.intent.category.DEFAULT" />
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="https" android:host="passkalcom.web.app" android:pathPrefix="/c/" />
+        <data android:scheme="https" android:host="passkalcom.web.app" android:pathPrefix="/p/" />
     </intent-filter>
 </activity>
 

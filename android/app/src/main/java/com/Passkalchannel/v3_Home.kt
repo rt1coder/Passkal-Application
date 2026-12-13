@@ -79,7 +79,7 @@ class V3HomeActivity : V3Activity() {
 
     private fun openPendingLink() {
         if (LockState.on(this) && LockGate.locked) return
-        PendingLink.take()?.let { InternalLink.openPart(this, it) }
+        PendingLink.take()?.let { if (it.startsWith("p:")) PostLinks.open(this, it.removePrefix("p:")) else InternalLink.openPart(this, it) }
     }
 
     override fun onNewIntent(intent: Intent) {

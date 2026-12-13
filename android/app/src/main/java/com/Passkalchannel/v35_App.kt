@@ -158,7 +158,7 @@ class MaintenanceScreen(private val a: BaseActivity, o: JSONObject) : FrameLayou
             text = Tx35.maintOpenSite
             gravity = Gravity.CENTER
             style(Ty.labelLarge, s.onPrimary)
-            background = ripple(s.onPrimary, null, rounded(s.primary, a.dpf(28f)))
+            background = ripple(s.onPrimary, rounded(s.primary, a.dpf(28f)), rounded(s.primary, a.dpf(28f)))
             isClickable = true
             setOnClickListener {
                 try {

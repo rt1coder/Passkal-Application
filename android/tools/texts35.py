@@ -261,6 +261,21 @@ TX = {
  "crashRestart": ("Restart the app", "إعادة تشغيل التطبيق"),
  "crashClose": ("Close", "إغلاق"),
  "verifyFooter": ("Want the gold badge for your channel? Learn about verification.", "تريد العلامة الذهبية لقناتك؟ تعرّف على توثيق القنوات."),
+ # v37
+ "fbEmpty": ("Write your feedback first.", "اكتب ملاحظاتك أولاً."),
+ "githubRow": ("GitHub Passkal", "GitHub Passkal"),
+ "githubRowSub": ("Passkal's open-source channel", "قناة المصادر المفتوحة لـ Passkal"),
+    "roundPause": ("Pause", "إيقاف مؤقت"),
+    "roundMore": ("Record more", "تسجيل المزيد"),
+    "roundFull": ("The video has reached one minute", "بلغ الفيديو دقيقة واحدة"),
+    "copyPostLink": ("Copy post link", "نسخ رابط المنشور"),
+    "postLinkCopied": ("Post link copied", "تم نسخ رابط المنشور"),
+    "postLinkNone": ("This post doesn't exist or was deleted", "هذا المنشور غير موجود أو تم حذفه"),
+    "postLinkPrivate": ("This post is in a private channel you haven't joined", "هذا المنشور في قناة خاصة لست مشتركاً فيها"),
+    "stickers": ("Stickers", "الملصقات"),
+    "officialRow": ("Passkal official channel", "قناة Passkal الرسمية"),
+    "faq19q": ("What if a friend says he can hack Passkal or expose its data?", "ماذا لو قال صديقي إنه هاكر ويستطيع اختراق Passkal أو كشف بياناتها؟"),
+    "faq19a": ("Welcome! We respect security researchers. Passkal runs a Bug Bounty program: we are new, so our rewards are modest, from $100 up to $500 for serious reports. Please don't disclose any vulnerability you find publicly; write to Passkalvuln@live.com. We accept any report that proves a threat to the safety of Passkal users' data. Researchers who find a vulnerability are listed on our thanks page. Details and how to report: passkalcom.web.app/PasskalBugs · Thanks list: passkalcom.web.app/Thankspasskal", "مرحباً بالجميع! نحن نحترم الباحثين الأمنيين. لدى Passkal برنامج مكافآت الثغرات (Bug Bounty): نحن جدد في السوق، لذا مكافآتنا محدودة، وتبدأ من 100$ وتصل إلى 500$ للتقارير الخطيرة. لا تُفصح علناً عن أي ثغرة تكتشفها، وراسلنا على Passkalvuln@live.com. نقبل أي تقرير يُثبت تهديداً لسلامة بيانات مستخدمي Passkal. ولدينا قائمة شكر بالباحثين الذين اكتشفوا ثغرات لدينا. التفاصيل وطريقة تقديم التقرير: passkalcom.web.app/PasskalBugs · قائمة الشكر: passkalcom.web.app/Thankspasskal"),
 }
 FUNCS = ""
 

@@ -69,6 +69,9 @@ async function adminRoute(request, env, ctx, path) {
     case "/v1/admin/official/edit": return adminOfficialEdit(b, admin, fs);
     case "/v1/admin/ads": return adminAds(fs);
     case "/v1/admin/ads/create": return adminAdCreate(b, admin, fs);
+    case "/v1/admin/thanks/list": return adminThanksList(fs);
+    case "/v1/admin/thanks/add": return adminThanksAdd(b, admin, fs);
+    case "/v1/admin/thanks/delete": return adminThanksDelete(b, admin, env, fs);
     case "/v1/admin/ads/stop": return adminAdStop(b, admin, env, fs);
     case "/v1/admin/ads/reports": return adminAdReports(fs);
     case "/v1/admin/ads/reports/close": return adminAdReportsClose(b, admin, fs);

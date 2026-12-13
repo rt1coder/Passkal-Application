@@ -362,11 +362,7 @@ class MessageView(
         if (videoM != null && videoM.round) {
             // v34: a round video message: a circle with no bubble around it (time under it).
             val side = act.dp(min(240f, (baseW / act.resources.displayMetrics.density).coerceAtLeast(168f)))
-            val vf = VideoFrame(act, s, ch, post, videoM, null, side, side, null) { pressed() }
-            vf.outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(v: View, o: android.graphics.Outline) = o.setOval(0, 0, v.width, v.height)
-            }
-            vf.clipToOutline = true
+            val vf = RoundVideoView(act, s, ch, post, videoM, side) { pressed() }
             if (blocks.isEmpty() && !hasReactions) bubble.background = null
             bubble.addView(vf, LayoutParams(side, side))
             fixedW = side

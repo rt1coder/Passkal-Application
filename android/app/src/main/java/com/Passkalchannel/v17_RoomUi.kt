@@ -623,8 +623,9 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
         }
         val openPart = part(Icons20.CALL, Tx6.roomOpenType, Tx6.roomOpenShort)
         val passPart = part(Icons20.LOCK, Tx6.roomPassType, Tx6.roomPassShort)
-        seg.addView(openPart, lp(0, a.dp(76), 1f))
-        seg.addView(passPart, lp(0, a.dp(76), 1f).apply { marginStart = a.dp(4) })
+        // v37: each half grows to fit its title and line (nothing cut on small or large text).
+        seg.addView(openPart, lp(0, WRAP, 1f))
+        seg.addView(passPart, lp(0, WRAP, 1f).apply { marginStart = a.dp(4) })
         col.addView(seg, lp(MATCH, WRAP).apply { topMargin = a.dp(14) })
         val about = a.text("", Ty.bodyMedium, s.onSurfaceVariant, 2).apply { gravity = Gravity.CENTER }
         col.addView(about, lp(MATCH, WRAP).apply { topMargin = a.dp(8) })
@@ -710,10 +711,11 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
     private fun part(icon: String, title: String, sub: String) = a.column().apply {
         gravity = Gravity.CENTER
         isClickable = true
-        setPadding(a.dp(8), a.dp(6), a.dp(8), a.dp(6))
+        setPadding(a.dp(8), a.dp(10), a.dp(8), a.dp(10))
+        minimumHeight = a.dp(76)
         addView(SvgIcon(a, icon, s.onSurfaceVariant), lp(a.dp(22), a.dp(22)))
-        addView(a.text(title, Ty.labelLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP).apply { topMargin = a.dp(4) })
-        addView(a.text(sub, Ty.labelSmall, s.onSurfaceVariant, 1).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP))
+        addView(a.text(title, Ty.labelLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = a.dp(4) })
+        addView(a.text(sub, Ty.labelSmall, s.onSurfaceVariant, 2).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = a.dp(2) })
     }
 
     private fun mark(v: LinearLayout, on: Boolean) {
@@ -759,7 +761,7 @@ class PinBoxes(private val a: V3Activity, private val s: Mg, private val maxLen:
         for (i in 0 until maxLen) {
             val c = a.text("", Ty.titleLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }
             cells.add(c)
-            row.addView(c, lp(0, a.dp(50), 1f).apply { if (i > 0) marginStart = a.dp(6) })
+            row.addView(c, lp(0, a.dp(50), 1f).apply { if (i > 0) marginStart = a.dp(5) })
         }
         addView(row, FrameLayout.LayoutParams(MATCH, WRAP))
         isClickable = true
@@ -799,7 +801,9 @@ class PinBoxes(private val a: V3Activity, private val s: Mg, private val maxLen:
             c.background = when {
                 here -> stroke(a.dpf(14f), a.dp(2), s.accent, s.surfaceContainerHigh)
                 filled -> rounded(alpha(s.accent, 0.14f), a.dpf(14f))
-                i >= minLen -> stroke(a.dpf(14f), a.dp(1), alpha(s.outline, 0.35f), Color.TRANSPARENT)
+                // v37: the optional boxes (after the 4 needed) are the same full box, only lighter (no thin outline
+                // that looked cut off).
+                i >= minLen -> rounded(alpha(s.surfaceContainerHigh, 0.55f), a.dpf(14f))
                 else -> rounded(s.surfaceContainerHigh, a.dpf(14f))
             }
         }

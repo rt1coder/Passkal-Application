@@ -33,7 +33,7 @@ class V6HelpActivity : V3Activity() {
             Tx6.faq5q to Tx6.faq5a, Tx6.faq6q to Tx6.faq6a, Tx6.faq7q to Tx6.faq7a, Tx6.faq8q to Tx6.faq8a,
             Tx6.faq9q to Tx6.faq9a, Tx6.faq10q to Tx6.faq10a, Tx6.faq11q to Tx6.faq11a, Tx6.faq12q to Tx6.faq12a, Tx6.faq13q to Tx6.faq13a,
             // v35: the same answers as the privacy policy and the terms.
-            Tx35.faq14q to Tx35.faq14a, Tx35.faq15q to Tx35.faq15a, Tx35.faq16q to Tx35.faq16a, Tx35.faq17q to Tx35.faq17a, Tx35.faq18q to Tx35.faq18a,
+            Tx35.faq14q to Tx35.faq14a, Tx35.faq15q to Tx35.faq15a, Tx35.faq16q to Tx35.faq16a, Tx35.faq17q to Tx35.faq17a, Tx35.faq18q to Tx35.faq18a, Tx35.faq19q to Tx35.faq19a,
         )
         val problems = listOf(
             Tx6.p1q to Tx6.p1a, Tx6.p2q to Tx6.p2a, Tx6.p3q to Tx6.p3a, Tx6.p4q to Tx6.p4a,

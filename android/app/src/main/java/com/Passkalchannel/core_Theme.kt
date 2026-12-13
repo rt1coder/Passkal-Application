@@ -95,7 +95,8 @@ class Mg(
             accent = c(0xFF3E6FA3), onAccent = c(0xFFFFFFFF),
         ) else Mg(
             dark = true,
-            primary = c(0xFFE6E6E8), onPrimary = c(0xFF18191B),
+            // v37: buttons are pure white in the dark mode (they looked grey / hidden before).
+            primary = c(0xFFFFFFFF), onPrimary = c(0xFF111214),
             primaryContainer = c(0xFF2D2E32), onPrimaryContainer = c(0xFFECECEE),
             secondary = c(0xFFA0A3A9),
             secondaryContainer = c(0xFF2D2E32), onSecondaryContainer = c(0xFFECECEE),

@@ -136,6 +136,16 @@ class V3SettingsActivity : V3Activity() {
         })
         c.addView(cardDivider(s))
         // v36: feedback to Passkal (text up to 600 characters + one picture).
+        // v38: Passkal's official channel (@ThePsskal).
+        c.addView(infoRow(s, Tx35.officialRow, "@ThePsskal", R.drawable.ic_campaign, s.primary, trailing = R.drawable.ic_chevron_right) {
+            if (Once.ok("official_ch")) InternalLink.open(this, PublicLink.WEB + "ThePsskal")
+        })
+        c.addView(cardDivider(s))
+        // v37: GitHub Passkal: opens the channel @Gitpass.
+        c.addView(infoRow(s, Tx35.githubRow, Tx35.githubRowSub, R.drawable.ic_github, s.primary, trailing = R.drawable.ic_chevron_right) {
+            InternalLink.open(this, PublicLink.WEB + "Gitpass")
+        })
+        c.addView(cardDivider(s))
         c.addView(infoRow(s, Tx35.fbTitle, Tx35.fbRowSub, R.drawable.ic_chat, s.primary, trailing = R.drawable.ic_chevron_right) {
             open(V36FeedbackActivity::class.java)
         })

@@ -787,6 +787,13 @@ class FxGlView(ctx: Context) : TextureView(ctx), TextureView.SurfaceTextureListe
                 st.release()
             }
             t?.quitSafely()
+            // v37: wait for the old drawing thread to finish. Before, when the app came back from the home screen,
+            // the new surface was set up first and the late clean-up of the old one then destroyed the NEW
+            // surface: the picture or video was gone (black).
+            try {
+                t?.join(800)
+            } catch (e: InterruptedException) {
+            }
         } else {
             st.release()
         }
@@ -1066,6 +1073,11 @@ class CurvesView(ctx: Context, private val curves: Curves, private val onChange:
     private var lastTap = 0L
 
     init {
+        ensure()
+    }
+
+    /** v38: the curves can be reset (undo, crop, clear) to 2 points while this view expects 5: always 5 again. */
+    private fun ensure() {
         for (ch in 0..3) {
             val l = curves.pts[ch]
             val ok = l.size == 5 && l.indices.all { abs(l[it][0] - XS[it]) < 0.001f }
@@ -1083,7 +1095,9 @@ class CurvesView(ctx: Context, private val curves: Curves, private val onChange:
     }
 
     override fun onDraw(c: Canvas) {
+        ensure()
         val b = box()
+        if (b.width() < 2f || b.height() < 2f || channel !in curves.pts.indices) return
         p.style = Paint.Style.FILL
         p.color = 0x14FFFFFF
         c.drawRoundRect(b, context.dpf(10f), context.dpf(10f), p)
@@ -1122,7 +1136,10 @@ class CurvesView(ctx: Context, private val curves: Curves, private val onChange:
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        ensure()
         val b = box()
+        // v37: no drawing area yet (keyboard open, panel still sizing): nothing to grab.
+        if (b.width() < 2f || b.height() < 2f || channel !in curves.pts.indices) return true
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -1130,7 +1147,7 @@ class CurvesView(ctx: Context, private val curves: Curves, private val onChange:
                 grab = XS.indices.minByOrNull { abs(XS[it] - fx) } ?: -1
                 val now = SystemClock.uptimeMillis()
                 if (now - lastTap < 320) {
-                    curves.pts[channel].forEachIndexed { i, pt -> pt[1] = XS[i] }
+                    curves.pts[channel].forEachIndexed { i, pt -> pt[1] = XS.getOrElse(i) { pt[0] } }
                     grab = -1
                     onChange()
                 }
@@ -1138,7 +1155,7 @@ class CurvesView(ctx: Context, private val curves: Curves, private val onChange:
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (grab < 0) return true
+                if (grab !in curves.pts[channel].indices) return true
                 curves.pts[channel][grab][1] = ((b.bottom - e.y) / b.height()).coerceIn(0f, 1f)
                 onChange()
                 invalidate()
@@ -1624,7 +1641,18 @@ class MediaEditor private constructor(
             (v.getChildAt(0) as SvgIcon).color = c
             (v.getChildAt(1) as TextView).setTextColor(c)
         }
-        val view = panels[id] ?: buildPanel(id).also { panels[id] = it }
+        // v37: the caption's emoji panel / keyboard close when another tool opens (moving emoji + video + a
+        // new tool together used to run out of memory on some phones), and a tool that fails to build is skipped
+        // instead of closing the app.
+        kit?.hidePanel()
+        act.hideKeyboard()
+        val view = panels[id] ?: try {
+            buildPanel(id).also { panels[id] = it }
+        } catch (e: Throwable) {
+            Watch.caught(e, "v21_Editor.kt:panel_$id")
+            View(act)
+        }
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
         panel.removeAllViews()
         panel.addView(view, flp(MATCH, MATCH))
         if (!first) {
@@ -1748,7 +1776,8 @@ class MediaEditor private constructor(
         }
         cv.setRect(VCrop.rect(ed.crop, ed.zoom, inf.shownW.toFloat(), inf.shownH.toFloat()), false)
         cv.visibility = View.VISIBLE
-        layer.visibility = View.INVISIBLE
+        // v37: texts, stickers and drawings stay on screen while cropping (they looked lost before).
+        layer.visibility = View.VISIBLE
         fit()
     }
 
@@ -2193,6 +2222,27 @@ class MediaEditor private constructor(
         refreshUndo()
     }
 
+    /** v37: the edits were burned into the picture: start again from plain settings (no double effects). */
+    private fun clearEdits() {
+        val d = FxState()
+        fx.enhance = d.enhance; fx.exposure = d.exposure; fx.contrast = d.contrast; fx.saturation = d.saturation
+        fx.warmth = d.warmth; fx.fade = d.fade; fx.highlights = d.highlights; fx.shadows = d.shadows
+        fx.vignette = d.vignette; fx.grain = d.grain; fx.sharpen = d.sharpen
+        fx.tintShadow = 0; fx.tintHighlight = 0
+        fx.curves.reset()
+        layer.items.clear()
+        layer.selected = null
+        history.clear()
+        layer.invalidate()
+        refreshUndo()
+        pushFx()
+        // Sliders and panels show the plain values again.
+        panels.clear()
+        val t = tool
+        tool = ""
+        pick(if (t == "crop" || t.isEmpty()) "adjust" else t, first = true)
+    }
+
     /* ---------- undo ---------- */
 
     private fun snapshot() {
@@ -2219,6 +2269,41 @@ class MediaEditor private constructor(
 
     private fun cropPhoto() {
         val p = basePath ?: return
+        // v37: the crop shows the picture WITH the edits so far (colours, curves, texts, stickers, drawings): they
+        // are burned in first, then the crop opens on that picture.
+        if (textBox.visibility == View.VISIBLE) closeText(true)
+        if (!fx.plain() || layer.items.isNotEmpty()) {
+            if (busy) return
+            busy = true
+            loading.visibility = View.VISIBLE
+            val items = layer.items.map { it.copy() }
+            val state = fx.copy()
+            val app = act.applicationContext
+            Thread {
+                waitStickers()
+                val baked = try {
+                    burn(app, p, 2560, items, state)
+                } catch (e: Throwable) {
+                    Watch.caught(e, "v21_Editor.kt:bake")
+                    null
+                }
+                act.runOnUiThread {
+                    busy = false
+                    loading.visibility = View.GONE
+                    if (closed) {
+                        baked?.let { File(it).delete() }
+                        return@runOnUiThread
+                    }
+                    if (baked == null) return@runOnUiThread SwipeSnack.show(root, s, Txt.saveFailed, error = true)
+                    if (ownBase) File(p).delete()
+                    basePath = baked
+                    ownBase = true
+                    clearEdits()
+                    cropPhoto()
+                }
+            }.start()
+            return
+        }
         PhotoEditor3.open(act, Uri.fromFile(File(p)), false, maxSide = 2560, startTab = 0) { out ->
             if (closed) {
                 File(out).delete()

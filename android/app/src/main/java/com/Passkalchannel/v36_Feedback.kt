@@ -73,7 +73,7 @@ class V36FeedbackActivity : V3Activity() {
         sendBtn = text(Tx35.fbSend, Ty.labelLarge, s.onPrimary, 1).apply {
             gravity = Gravity.CENTER
             minHeight = dp(52)
-            background = ripple(Color.WHITE, null, rounded(s.primary, dpf(26f)))
+            background = ripple(Color.WHITE, rounded(s.primary, dpf(26f)), rounded(s.primary, dpf(26f)))
             isClickable = true
             setOnClickListener { send() }
         }
@@ -89,7 +89,8 @@ class V36FeedbackActivity : V3Activity() {
 
     private fun paintSend() {
         if (!::sendBtn.isInitialized) return
-        sendBtn.alpha = if (input.text.isNullOrBlank() || sending) 0.45f else 1f
+        // v37: always clearly visible (white in the dark mode); an empty text just shows a short note.
+        sendBtn.alpha = if (sending) 0.7f else 1f
     }
 
     private fun drawPic() {
@@ -152,7 +153,8 @@ class V36FeedbackActivity : V3Activity() {
 
     private fun send() {
         val text = input.text.toString().trim()
-        if (sending || text.isEmpty()) return
+        if (sending) return
+        if (text.isEmpty()) return errorNote(Tx35.fbEmpty)
         sending = true
         paintSend()
         hideKeyboard()
@@ -219,7 +221,7 @@ class CrashActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(20), 0, dp(20), 0)
             minHeight = dp(40)
-            background = ripple(Color.WHITE, null, rounded(s.primary, dpf(20f)))
+            background = ripple(Color.WHITE, rounded(s.primary, dpf(20f)), rounded(s.primary, dpf(20f)))
             isClickable = true
             setOnClickListener {
                 startActivity(Intent(this@CrashActivity, StartActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))

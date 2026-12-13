@@ -367,6 +367,7 @@ object LinkGuard {
             return
         }
         if (act is V3Activity && InternalLink.matches(url)) return InternalLink.open(act, url)
+        if (act is V3Activity) PostLinks.code(url)?.let { return PostLinks.open(act, it) }
         val full = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
         // v35: a secure link opens at once in the app's own browser (its card in the post already shows where it
         // leads, and the browser shows the site on top); an http:// link still gets the window with its warning.

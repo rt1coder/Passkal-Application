@@ -84,7 +84,7 @@ function channelId(v) {
 let officialCache = { at: 0, doc: null };
 
 /** v36: the Passkal channel's @username (reserved: every name ending in "passkal" is taken for anyone else). */
-const OFFICIAL_USERNAME = "ThePasskal";
+const OFFICIAL_USERNAME = "ThePsskal";
 
 /** Once: the Passkal channel gets its @username (search, links /c/ThePasskal). */
 async function officialUsername(env, fs) {
@@ -816,6 +816,7 @@ async function postDeleteMany(b, who, env) {
   });
   if (!gone.length) return json({ ok: true, deleted: 0 });
   const writes = gone.flatMap((pid) => [fs.del(`channels/${id}/posts/${pid}`), fs.del(`channels/${id}/threads/${pid}`)]);
+  docs.forEach((p) => { if (p && gone.includes(Number(p.id)) && POST_LINK_RE.test(String(p.data.link || ""))) writes.push(fs.del(`postlinks/${p.data.link}`)); });
   if (ch && !ch.data.removed) {
     let fields = {};
     if (gone.some((pid) => pid >= lastPidOf(ch.data))) {
@@ -837,6 +838,7 @@ async function deletePostDoc(env, fs, id, pid) {
   const [p, ch] = await fs.batchGet([`channels/${id}/posts/${pid}`, `channels/${id}`]);
   if (!p) return false;
   const writes = [fs.del(`channels/${id}/posts/${pid}`), fs.del(`channels/${id}/threads/${pid}`)];
+  if (POST_LINK_RE.test(String(p.data.link || ""))) writes.push(fs.del(`postlinks/${p.data.link}`));
   if (ch && !ch.data.removed) {
     let fields = {};
     if (pid >= lastPidOf(ch.data)) {

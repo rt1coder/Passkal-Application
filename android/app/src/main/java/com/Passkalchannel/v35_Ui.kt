@@ -84,6 +84,7 @@ object IconBox {
     private val PALETTE = intArrayOf(BLUE, GREEN, ORANGE, PURPLE, CYAN, PINK, YELLOW, SKY)
 
     private val WORDS = listOf(
+        listOf("github") to 0xFF4A4F57.toInt(),
         listOf("delete", "trash", "remove", "logout", "exit", "block", "flag", "report", "ban") to RED,
         listOf("notif", "bell", "alarm") to RED,
         listOf("lock", "key", "privacy", "shield", "security", "fingerprint", "settings", "tune", "gear", "device") to GRAY,

@@ -120,6 +120,13 @@ object InternalLink {
                 }
             }
         } else {
+            // v38: the official channel is in everyone's list (the web search never shows it): opened from there.
+            if (part.equals("ThePsskal", true) || part.equals("ThePasskal", true)) {
+                Demo.channels.firstOrNull { it.official }?.let {
+                    act.open(V3ChannelActivity::class.java, it.id)
+                    return
+                }
+            }
             Demo.channels.firstOrNull { it.username.equals(part, ignoreCase = true) && it.removed.isEmpty() }?.let {
                 act.open(V3ChannelActivity::class.java, it.id)
                 return

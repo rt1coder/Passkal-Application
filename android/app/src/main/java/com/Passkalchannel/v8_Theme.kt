@@ -442,6 +442,8 @@ class V8ThemeActivity : V3Activity() {
     /** New colours: every screen is rebuilt in them (a soft fade), back on this page. The background stays. */
     private fun pickColors(id: String) {
         if (id == ThemeStore.colors(this)) return
+        // v37: switching rebuilds every screen; one switch per 0.9 s at most (fast taps used to pile up restarts).
+        if (!Once.ok("theme_switch", 900)) return
         ThemeStore.setColors(this, id)
         val home = Intent(this, V3HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         startActivities(arrayOf(home, Intent(this, V3SettingsActivity::class.java), Intent(this, V8ThemeActivity::class.java)))

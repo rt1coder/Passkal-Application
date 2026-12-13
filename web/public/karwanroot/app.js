@@ -520,7 +520,7 @@
   function chip(text, color) {
     return h("span", { class: "chip " + (color || "") }, text);
   }
-  var NAV = [["home", "الرئيسية", "home"], ["users", "المستخدمين", "users"], ["active", "النشطين", "pulse"], ["official", "الإشعارات", "bell"], ["ads", "الإعلانات", "ads"], ["adaccounts", "الحسابات الإعلانية", "users"], ["verify", "التوثيق", "shield"], ["verreqs", "طلبات التوثيق", "video"], ["feedback", "الملاحظات", "chat"], ["adreports", "بلاغات الإعلانات", "flag"], ["system", "الأخطاء واستقرار النظام", "pulse"], ["reports", "البلاغات", "flag"], ["purge", "إزالة فورية", "trash"], ["app", "رفع التطبيق", "upload"], ["features", "إيقاف الميزات", "power"], ["rooms", "الغرف الصوتية", "mic"], ["privacy", "سياسة الخصوصية", "shield"], ["terms", "شروط الاستخدام", "doc"]];
+  var NAV = [["home", "الرئيسية", "home"], ["users", "المستخدمين", "users"], ["active", "النشطين", "pulse"], ["official", "الإشعارات", "bell"], ["ads", "الإعلانات", "ads"], ["adaccounts", "الحسابات الإعلانية", "users"], ["verify", "التوثيق", "shield"], ["verreqs", "طلبات التوثيق", "video"], ["feedback", "الملاحظات", "chat"], ["thanks", "قائمة الشكر", "shield"], ["adreports", "بلاغات الإعلانات", "flag"], ["system", "الأخطاء واستقرار النظام", "pulse"], ["reports", "البلاغات", "flag"], ["purge", "إزالة فورية", "trash"], ["app", "رفع التطبيق", "upload"], ["features", "إيقاف الميزات", "power"], ["rooms", "الغرف الصوتية", "mic"], ["privacy", "سياسة الخصوصية", "shield"], ["terms", "شروط الاستخدام", "doc"]];
   var counts = { reports: 0, bans: 0 };
   var UP = null;
   function upPill() {
@@ -585,7 +585,7 @@
     var mins = Math.max(0, Math.round((S.exp - Date.now()) / 6e4));
     side.appendChild(h("div", { class: "side-foot" }, h("span", { class: "ltr" }, S.email), h("span", null, "الجلسة تنتهي بعد " + mins + " دقيقة"), h("button", { class: "btn sm", onclick: logoutAll }, icon("logout"), "خروج")));
     root.appendChild(h("div", { class: "app" }, side, main));
-    var views = { active: viewActive, purge: viewPurge, home: viewHome, users: viewUsers, bans: viewBans, chlog: viewChannelsLog, user: viewUser, channel: viewChannel, official: viewOfficial, ads: viewAds, adaccounts: viewAdAccounts, verify: viewVerify, verreqs: viewVerreqs, feedback: viewFeedback, features: viewFeatures, adreports: viewAdReports, system: viewSystem, reports: viewReports, app: viewApp, rooms: viewRooms, privacy: viewPrivacy, terms: viewTerms };
+    var views = { active: viewActive, purge: viewPurge, home: viewHome, users: viewUsers, bans: viewBans, chlog: viewChannelsLog, user: viewUser, channel: viewChannel, official: viewOfficial, ads: viewAds, adaccounts: viewAdAccounts, verify: viewVerify, verreqs: viewVerreqs, feedback: viewFeedback, thanks: viewThanks, features: viewFeatures, adreports: viewAdReports, system: viewSystem, reports: viewReports, app: viewApp, rooms: viewRooms, privacy: viewPrivacy, terms: viewTerms };
     (views[r.name] || viewHome)(main, r.arg);
     upPill();
     every(3e4, function() {
@@ -1984,6 +1984,80 @@
     }
     load();
   }
+  function viewThanks(main) {
+    head(main, "قائمة الشكر", "الباحثون الأمنيون الذين اكتشفوا ثغرات في Passkal. تظهر في passkalcom.web.app/Thankspasskal بالاسم والصورة والملاحظة.");
+    var photo = "";
+    var av = h("div", { class: "avatar lg" }, "؟");
+    var name = h("input", { class: "input", maxLength: 60, placeholder: "اسم الباحث" });
+    var note = h("input", { class: "input", maxLength: 200, placeholder: "ماذا اكتشف (اختياري)" });
+    var link = h("input", { class: "input ltr", maxLength: 200, placeholder: "https://… رابط حسابه (اختياري)" });
+    var list = h("div", { class: "list" }, spinner());
+    var pick = h("button", { class: "btn", onclick: function() {
+      pickFile().then(function(f) {
+        if (!f) return;
+        readImage(f).then(function(img) {
+          return toJpeg(img, 640, true);
+        }).then(function(j) {
+          clear(av).appendChild(h("img", { src: j.url, alt: "" }));
+          return upload("avatar", j.blob);
+        }).then(function(u) {
+          photo = u.id;
+          toast("رُفعت الصورة");
+        }).catch(function(e) {
+          toast(errText(e), true);
+        });
+      });
+    } }, icon("photo"), "صورة الباحث");
+    var add = h("button", { class: "btn primary", onclick: function() {
+      if (!name.value.trim()) return toast("اكتب اسم الباحث", true);
+      add.disabled = true;
+      api("/v1/admin/thanks/add", { name: name.value.trim(), note: note.value.trim(), link: link.value.trim(), photo: photo }).then(function() {
+        toast("أُضيف الباحث");
+        name.value = note.value = link.value = "";
+        photo = "";
+        clear(av).appendChild(document.createTextNode("؟"));
+        load();
+      }).catch(function(e) {
+        toast(errText(e), true);
+      }).then(function() {
+        add.disabled = false;
+      });
+    } }, "إضافة");
+    main.appendChild(h("div", { class: "card" }, h("h2", null, "إضافة باحث"), h("div", { class: "row" }, av, h("div", { class: "col grow" }, name, note, link, h("div", { class: "wrap-row" }, pick, add)))));
+    main.appendChild(h("div", { class: "card" }, h("h2", null, "الباحثون"), list));
+    function load() {
+      api("/v1/admin/thanks/list", {}).then(function(d) {
+        clear(list);
+        var items = d.items || [];
+        if (!items.length) return list.appendChild(h("div", { class: "empty" }, "لا يوجد أحد بعد"));
+        items.forEach(function(x) {
+          var pic = h("div", { class: "avatar" }, x.name.charAt(0));
+          if (x.photo) {
+            fetch(API + "/v1/public/thanksphoto?id=" + encodeURIComponent(x.id), { credentials: "omit" }).then(function(r) {
+              if (!r.ok) throw 0;
+              return r.blob();
+            }).then(function(b) {
+              clear(pic).appendChild(h("img", { src: URL.createObjectURL(b), alt: "" }));
+            }).catch(function() {
+            });
+          }
+          list.appendChild(h("div", { class: "item" }, pic, h("div", { class: "grow" }, h("b", { dir: "auto" }, x.name), h("div", { class: "small muted", dir: "auto" }, x.note || "—"), x.link ? h("div", { class: "small ltr ellipsis" }, x.link) : null), h("button", { class: "btn sm danger", onclick: function() {
+            confirmBox("حذف " + x.name + "؟", "يُحذف من قائمة الشكر مع صورته.", "حذف", true).then(function(yes) {
+              if (yes) api("/v1/admin/thanks/delete", { id: x.id }).then(function() {
+                toast("حُذف");
+                load();
+              }).catch(function(e) {
+                toast(errText(e), true);
+              });
+            });
+          } }, icon("trash"), "حذف")));
+        });
+      }).catch(function(e) {
+        clear(list).appendChild(failBox(e, load));
+      });
+    }
+    load();
+  }
   function viewFeedback(main) {
     head(main, "الملاحظات", "ملاحظات المستخدمين من التطبيق (نص حتى 600 حرف وصورة واحدة، مرة كل 3 أيام لكل حساب) ومن الموقع (نص فقط، مرة كل 3 أيام لكل شبكة ولكل متصفح). تقارير الأعطال تظهر في قسم الأخطاء واستقرار النظام.");
     var filter = sessionStorage.getItem("pk_fb") || "all";
@@ -2383,7 +2457,10 @@
         draw();
       });
       var list = h("div", { class: "list" });
-      box.appendChild(h("h2", null, "الأخطاء والانهيارات (" + groups.length + " نوع)"));
+      var idaBtn = h("button", { class: "btn", onclick: function() {
+        idaExport(groups, idaBtn);
+      } }, "تحميل ملف IDA (JSON)");
+      box.appendChild(h("div", { class: "wrap-row" }, h("h2", { class: "grow" }, "الأخطاء والانهيارات (" + groups.length + " نوع)"), idaBtn));
       box.appendChild(h("div", { class: "col" }, h("div", { class: "wrap-row" }, pfs), h("div", { class: "wrap-row" }, lv), h("div", { class: "wrap-row" }, st, so), q));
       box.appendChild(list);
       function draw() {
@@ -2415,6 +2492,50 @@
         loadErrors(box);
       }));
     });
+  }
+  function idaExport(groups, btn) {
+    var order = { crash: 0, anr: 1, error: 2, caught: 3, net: 4, warn: 5 };
+    var pick = groups.filter(function(g) {
+      return g.status === "open" || g.status === "regressed";
+    }).sort(function(x, y) {
+      return (order[x.level] == null ? 9 : order[x.level]) - (order[y.level] == null ? 9 : order[y.level]) || y.count - x.count;
+    }).slice(0, 80);
+    var out = [], i = 0;
+    btn.disabled = true;
+    function next() {
+      if (i >= pick.length) return done();
+      btn.textContent = "جارٍ التجهيز… " + (i + 1) + "/" + pick.length;
+      var g = pick[i++];
+      api("/v1/admin/errors/detail", { id: g.id }).then(function(d) {
+        out.push({ group: d.group || g, sample: d.sample || null });
+      }).catch(function() {
+        out.push({ group: g, sample: null });
+      }).then(next);
+    }
+    function done() {
+      var file = {
+        what_is_this: "Passkal IDA file: every open error and crash of the Passkal Android/iPhone app, exported from the admin dashboard for analysis by an AI assistant or a developer.",
+        how_to_read: "Each item is one error group: level (crash = the app closed with a Java/Kotlin error, anr = frozen, error, caught = handled, net = network, warn = warning; exit_while_in_use = the app ended with no Java error: native crash or killed by the system), type, message, where (the code place), count (times), devices (phones), versions, first/last seen, status. 'sample' is the latest report: the stack trace (class names are shrunk by R8, use the mapping file of that version to read them), the last steps before the error (breadcrumbs, oldest first) and the phone's state.",
+        ask: "Find the root cause of each crash from its stack and last steps, say which file/function in the Passkal source (package com.Passkalchannel) it most likely comes from, and propose a minimal fix. Start with crashes, then freezes, then errors.",
+        app: "Passkal (Kotlin, package com.Passkalchannel), server: Cloudflare Worker + Firestore",
+        exported_at: new Date().toISOString(),
+        count: out.length,
+        errors: out
+      };
+      var blob = new Blob([JSON.stringify(file, null, 2)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "Passkal-IDA-" + new Date().toISOString().slice(0, 10) + ".json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function() {
+        URL.revokeObjectURL(a.href);
+      }, 4000);
+      btn.disabled = false;
+      btn.textContent = "تحميل ملف IDA (JSON)";
+    }
+    next();
   }
   function errorDrawer(g, after) {
     var shade = h("div", { class: "shade" });

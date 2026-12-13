@@ -56,6 +56,9 @@ All app requests are `POST` with a JSON body, signed by the app (request id, dev
 | `/v1/admin/rooms/end` | `adminRoomsEnd` |
 | `/v1/admin/stats` | `adminStats` |
 | `/v1/admin/terms/save` | `adminLegalSave` |
+| `/v1/admin/thanks/add` | `adminThanksAdd` |
+| `/v1/admin/thanks/delete` | `adminThanksDelete` |
+| `/v1/admin/thanks/list` | `adminThanksList` |
 | `/v1/admin/unban` | `adminUnban` |
 | `/v1/admin/user` | `adminUser` |
 | `/v1/admin/users` | `adminUsers` |
@@ -151,6 +154,8 @@ All app requests are `POST` with a JSON body, signed by the app (request id, dev
 | `/v1/posts/delete` | `const` |
 | `/v1/posts/delete_many` | `const` |
 | `/v1/posts/edit` | `const` |
+| `/v1/posts/link` | `postLink` |
+| `/v1/posts/link_open` | `postLinkOpen` |
 | `/v1/posts/list` | `postsList` |
 | `/v1/posts/pin` | `const` |
 | `/v1/posts/react` | `postReact` |
@@ -196,8 +201,12 @@ All app requests are `POST` with a JSON body, signed by the app (request id, dev
 - `/v1/public/chphoto`
 - `/v1/public/features`
 - `/v1/public/feedback`
+- `/v1/public/post`
+- `/v1/public/pphoto`
 - `/v1/public/privacy`
 - `/v1/public/pwa`
 - `/v1/public/terms`
+- `/v1/public/thanks`
+- `/v1/public/thanksphoto`
 - `/v1/public/verreq/`
 - `/v1/v/`

@@ -853,10 +853,17 @@ class V35StoryActivity : V3Activity() {
             lengthMs = 6000L
             val target = MediaFiles.target(this, m.id, "photo", "")
             val shown = { f: File ->
+                // v38: the picture is read off the main thread (opening a story again is instant and smooth).
                 val w = resources.displayMetrics.widthPixels
-                Images.load(f.absolutePath, w)?.let { thumb.setImageBitmap(it) }
-                stage.removeView(loader)
-                ready()
+                Thread {
+                    val b = Images.load(f.absolutePath, w)
+                    runOnUiThread {
+                        if (isFinishing || story() !== o) return@runOnUiThread
+                        b?.let { thumb.setImageBitmap(it) }
+                        stage.removeView(loader)
+                        ready()
+                    }
+                }.start()
             }
             if (target.exists() && target.length() > 0) shown(target)
             else Transfer.download(this, m.id, target, m.size, {}) { ok ->
@@ -903,6 +910,8 @@ class V35StoryActivity : V3Activity() {
                 p.prepare()
                 p.playWhenReady = true
             } else VideoUrls.get(this, m.id) { u ->
+                // v38: kept on the phone while it plays, so the next time it opens from the file at once.
+                if (u != null && m.size in 1..(40L * 1024 * 1024)) VideoGet.start(applicationContext, m)
                 if (isFinishing || player !== p) return@get
                 if (u == null) { stage.removeView(loader); return@get errorNote(Tx6.downloadFailed) }
                 p.setMediaItem(androidx.media3.common.MediaItem.fromUri(Uri.parse(u)))
@@ -915,6 +924,18 @@ class V35StoryActivity : V3Activity() {
     private fun ready() {
         mediaReady = true
         resume()
+        prefetch(index + 1)
+    }
+
+    /** v38: the next story comes down while this one shows. */
+    private fun prefetch(i: Int) {
+        val o = if (i in 0 until list.length()) list.optJSONObject(i) else null
+        val m = CloudMedia.from(o?.optJSONObject("media") ?: return) ?: return
+        val app = applicationContext
+        if (m.isPhoto) {
+            val target = MediaFiles.target(app, m.id, "photo", "")
+            if (!target.exists() || target.length() == 0L) Transfer.download(app, m.id, target, m.size, {}) { }
+        } else if (m.size in 1..(40L * 1024 * 1024) && VideoGet.ready(app, m) == null) VideoGet.start(app, m)
     }
 
     private fun pause() {

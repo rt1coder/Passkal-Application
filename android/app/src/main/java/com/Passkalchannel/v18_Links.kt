@@ -33,9 +33,10 @@ import kotlin.math.sin
 object PendingLink {
     private var part: String? = null
 
-    /** The channel part of a link: "name" or "+code" (null when it isn't a Passkal channel link). */
+    /** The channel part of a link: "name" or "+code" (null when it isn't a Passkal channel link); v37: a post link is "p:<code>". */
     fun partOf(uri: android.net.Uri?): String? {
         if (uri == null) return null
+        PostLinks.code(uri.toString())?.let { return "p:$it" }
         val raw = when (uri.scheme?.lowercase(Locale.US)) {
             "passkal" -> if (uri.host.equals("c", true)) uri.path.orEmpty().trim('/') else null
             "https", "http" -> if (uri.host.equals("passkalcom.web.app", true) && uri.path.orEmpty().startsWith("/c/")) uri.path!!.removePrefix("/c/").trim('/') else null

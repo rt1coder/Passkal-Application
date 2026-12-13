@@ -148,6 +148,10 @@ async function route(request, env, ctx) {
   if (path.startsWith("/v1/public/verreq/")) return verreqPublic(request, env, path, url);
   if (path === "/v1/public/feedback") return feedbackWeb(request, env);
   if (path === "/v1/public/features" && request.method === "GET") return featuresPublic(env);
+  if (path === "/v1/public/post" && request.method === "GET") return publicPost(request, env, url, ctx);
+  if (path === "/v1/public/pphoto" && request.method === "GET") return publicPostPhoto(request, env, url, ctx);
+  if (path === "/v1/public/thanks" && request.method === "GET") return thanksPublic(request, env, url, ctx);
+  if (path === "/v1/public/thanksphoto" && request.method === "GET") return thanksPhoto(request, env, url, ctx);
   const gw = gatewayOf(request, env);
   if (path.startsWith("/v1/admin/")) return adminRoute(request, env, ctx, path);
   if (!path.startsWith("/v1/")) return json({ error: "not_found" }, 404);
@@ -237,6 +241,8 @@ async function route(request, env, ctx) {
     case "/v1/posts/batch": return postsBatch(await body(request), await auth(request, env, device), env);
     case "/v1/posts/create": { const w = await auth(request, env, device); needAttest(env, w); const bb = await body(request); const rr = await postCreate(bb, w, env, ctx); later(ctx, pulseNotify(env, channelId(bb.channel), "post")); return rr; }
     case "/v1/posts/react": return postReact(await body(request), await auth(request, env, device), env);
+    case "/v1/posts/link": return postLink(await body(request), await auth(request, env, device), env);
+    case "/v1/posts/link_open": return postLinkOpen(await body(request), await auth(request, env, device), env);
     case "/v1/channels/reactions": return channelReactions(await body(request), await auth(request, env, device), env);
     case "/v1/push/register": return pushRegister(await body(request), await auth(request, env, device), env, ctx);
     case "/v1/push/mute": return pushMute(await body(request), await auth(request, env, device), env);

@@ -1288,5 +1288,19 @@
   "crashBody": "The app stopped because of an unexpected error. Its cause was sent to the Passkal team automatically so we can fix it. Restart the app to continue.",
   "crashRestart": "Restart the app",
   "crashClose": "Close",
-  "verifyFooter": "Want the gold badge for your channel? Learn about verification."
+  "verifyFooter": "Want the gold badge for your channel? Learn about verification.",
+  "fbEmpty": "Write your feedback first.",
+  "githubRow": "GitHub Passkal",
+  "githubRowSub": "Passkal's open-source channel",
+  "roundPause": "Pause",
+  "roundMore": "Record more",
+  "roundFull": "The video has reached one minute",
+  "copyPostLink": "Copy post link",
+  "postLinkCopied": "Post link copied",
+  "postLinkNone": "This post doesn't exist or was deleted",
+  "postLinkPrivate": "This post is in a private channel you haven't joined",
+  "stickers": "Stickers",
+  "officialRow": "Passkal official channel",
+  "faq19q": "What if a friend says he can hack Passkal or expose its data?",
+  "faq19a": "Welcome! We respect security researchers. Passkal runs a Bug Bounty program: we are new, so our rewards are modest, from $100 up to $500 for serious reports. Please don't disclose any vulnerability you find publicly; write to Passkalvuln@live.com. We accept any report that proves a threat to the safety of Passkal users' data. Researchers who find a vulnerability are listed on our thanks page. Details and how to report: passkalcom.web.app/PasskalBugs · Thanks list: passkalcom.web.app/Thankspasskal"
 }

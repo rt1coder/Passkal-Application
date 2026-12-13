@@ -11,6 +11,14 @@
     ],
     "rewrites": [
       {
+        "source": "/Thankspasskal",
+        "destination": "/Thankspasskal/index.html"
+      },
+      {
+        "source": "/PasskalBugs",
+        "destination": "/PasskalBugs/index.html"
+      },
+      {
         "source": "/opensource",
         "destination": "/opensource/index.html"
       },
@@ -57,6 +65,10 @@
       {
         "source": "/c/**",
         "destination": "/c/index.html"
+      },
+      {
+        "source": "/p/**",
+        "destination": "/p/index.html"
       }
     ],
     "headers": [
@@ -234,6 +246,27 @@
             "value": "public, max-age=600"
           }
         ]
+      },
+      {
+        "source": "/p/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=300"
+          }
+        ]
+      }
+    ],
+    "redirects": [
+      {
+        "source": "/opensource",
+        "destination": "https://github.com/rt1coder/Passkal-Application",
+        "type": 301
+      },
+      {
+        "source": "/opensource/**",
+        "destination": "https://github.com/rt1coder/Passkal-Application",
+        "type": 301
       }
     ]
   }

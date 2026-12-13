@@ -497,14 +497,28 @@ class V34CameraActivity : V3Activity() {
 }
 
 /**
- * Round video message (from the mic button's place, like Telegram): front camera in a circle, up to
- * 60 seconds with sound. Hold to record; slide left to throw away, slide up to keep recording hands
- * free (then ✓ sends and ✕ throws away). It's cut square and sent as a round video.
+ * Round video message (from the mic button's place, like Telegram): a circle, up to 60 seconds with sound.
+ * Hold to record; slide left to throw away, slide up to keep recording hands free. The camera can be
+ * switched at any moment (the recording goes on), the flash is the lamp at the back and a white screen
+ * at the front. Pause stops the clip and shows it to play and trim; the camera button records more onto it.
  */
-class RoundRecorder(private val a: V3Activity, private val s: Mg, private val onDone: (File, Long) -> Unit, private val onClose: () -> Unit) : FrameLayout(a) {
-    companion object { const val MAX_MS = 60_000L }
+class RoundRecorder(private val a: V3Activity, private val s: Mg, private val onDone: (File, Long, Long) -> Unit, private val onClose: () -> Unit) : FrameLayout(a) {
+    companion object {
+        const val MAX_MS = 60_000L
+        private const val GREEN = 0xFF2FB344.toInt()
+        private const val REC = 1
+        private const val STOPPING = 2
+        private const val REVIEW = 3
+        private const val TO_REVIEW = 1
+        private const val TO_SEND = 2
+        private const val TO_DROP = 3
+    }
 
+    private val size = (a.resources.displayMetrics.widthPixels * 0.72f).toInt().coerceAtMost(a.dp(320))
+    private val barH = a.dp(56)
+    private val circle = FrameLayout(a)
     private val preview = PreviewView(a)
+    private val player = android.view.TextureView(a)
     private val ringView = object : View(a) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         private val r = RectF()
@@ -515,63 +529,151 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
             r.set(sw, sw, width - sw, height - sw)
             p.color = alpha(Color.WHITE, 0.25f)
             c.drawArc(r, 0f, 360f, false, p)
-            p.color = s.primary
-            c.drawArc(r, -90f, 360f * f, false, p)
+            p.color = Color.WHITE
+            c.drawArc(r, -90f, 360f * f.coerceIn(0f, 1f), false, p)
         }
     }
-    private val timeText = a.text("0:00", Ty.titleMedium, Color.WHITE, 1)
-    private val hintText = a.text(Tx6.roundHint, Ty.bodyMedium, alpha(Color.WHITE, 0.9f), 2)
-    private val buttons = a.row()
+    private val dot = View(a).apply { background = rounded(0xFFE53935.toInt(), a.dpf(5f)) }
+    private val timeText = a.text("0:00,0", Ty.titleSmall, s.onSurface, 1)
+    private val hintText = a.text(Tx6.roundHint, Ty.labelMedium, s.onSurfaceVariant, 1).apply {
+        gravity = Gravity.CENTER
+        ellipsize = android.text.TextUtils.TruncateAt.END
+    }
+    private val bar = a.row()
+    private val reviewBar = a.row()
+    private val trimHost = FrameLayout(a)
+    private val tools = a.row()
+    private val flashIcon = SvgIcon(a, Icons20.FLASH_OFF, Color.WHITE)
+    private val pauseBtn: FrameLayout
+    private val sendBtn: FrameLayout
     private val main = Handler(Looper.getMainLooper())
     private var provider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
     private var videoCap: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
-    private var file: File? = null
-    private var start = 0L
+    private var current: File? = null
+    private val parts = ArrayList<File>()
+    private val partMs = ArrayList<Long>()
+    private var segStart = 0L
+    private var firstFront: Boolean? = null
+    private var switchTo: Boolean? = null
     private var front = true
+    private var flash = false
     private var locked = false
-    private var send = true
+    private var state = 0
+    private var after = 0
     private var closed = false
+    private var handed = false
+    private var trim: TrimBar? = null
+    private var mp: android.media.MediaPlayer? = null
+    private var surface: android.view.Surface? = null
+    private var reviewFile: File? = null
+    private val oldBrightness = a.window.attributes.screenBrightness
 
     init {
         setBackgroundColor(alpha(Color.BLACK, 0.82f))
         isClickable = true
-        val size = (a.resources.displayMetrics.widthPixels * 0.72f).toInt().coerceAtMost(a.dp(320))
-        preview.setScaleType(PreviewView.ScaleType.FILL_CENTER)
-        preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE)
-        preview.outlineProvider = object : ViewOutlineProvider() {
+        val oval = object : ViewOutlineProvider() {
             override fun getOutline(v: View, o: Outline) = o.setOval(0, 0, v.width, v.height)
         }
-        preview.clipToOutline = true
+        circle.outlineProvider = oval
+        circle.clipToOutline = true
+        circle.setBackgroundColor(Color.BLACK)
+        preview.setScaleType(PreviewView.ScaleType.FILL_CENTER)
+        preview.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE)
+        circle.addView(preview, flp(MATCH, MATCH))
+        player.visibility = View.GONE
+        circle.addView(player, flp(MATCH, MATCH))
+        circle.setOnClickListener { if (state == REVIEW) togglePlay() }
         val ringSize = size + a.dp(14)
-        addView(ringView, flp(ringSize, ringSize, Gravity.CENTER))
-        addView(preview, flp(size, size, Gravity.CENTER))
-        val col = a.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
-        timeText.gravity = Gravity.CENTER
-        col.addView(timeText)
-        hintText.gravity = Gravity.CENTER
-        col.addView(hintText, lp(WRAP, WRAP).apply { topMargin = a.dp(6) })
-        addView(col, flp(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = a.dp(150) })
-        buttons.gravity = Gravity.CENTER
-        buttons.visibility = View.INVISIBLE
-        buttons.addView(circleBtn(Icons34.CLOSE, alpha(Color.WHITE, 0.18f), Txt.delete) { finish(false) })
-        buttons.addView(circleBtn(Icons34.FLIP, alpha(Color.WHITE, 0.18f), Tx6.camFlip) { flip() }, lp(WRAP, WRAP).apply { marginStart = a.dp(28); marginEnd = a.dp(28) })
-        buttons.addView(circleBtn(Icons34.CHECK, s.primary, Txt.send) { finish(true) })
-        addView(buttons, flp(MATCH, WRAP, Gravity.BOTTOM).apply { bottomMargin = a.dp(64) })
+        addView(ringView, flp(ringSize, ringSize, Gravity.CENTER).apply { bottomMargin = a.dp(80) })
+        addView(circle, flp(size, size, Gravity.CENTER).apply { bottomMargin = a.dp(80) })
+
+        // Switch camera + flash: a small pill at the bottom corner.
+        tools.gravity = Gravity.CENTER_VERTICAL
+        tools.background = rounded(0x73000000, a.dpf(22f))
+        tools.setPadding(a.dp(4), a.dp(2), a.dp(4), a.dp(2))
+        tools.addView(toolBtn(SvgIcon(a, Icons20.FLIP, Color.WHITE), Tx6.camFlip) { flip() })
+        tools.addView(toolBtn(flashIcon, Tx6.camFlash) { toggleFlash() })
+        addView(tools, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = barH + a.dp(16); marginStart = a.dp(16) })
+
+        pauseBtn = FrameLayout(a).apply {
+            background = rippleRound(Color.WHITE, a.dpf(24f), 0x73000000)
+            contentDescription = Tx35.roundPause
+            isClickable = true
+            setOnClickListener { stopTo(TO_REVIEW) }
+            addView(SvgIcon(a, Icons20.PAUSE, Color.WHITE), flp(a.dp(24), a.dp(24), Gravity.CENTER))
+            visibility = View.INVISIBLE
+        }
+        addView(pauseBtn, flp(a.dp(48), a.dp(48), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = barH + a.dp(16); marginEnd = a.dp(16) })
+
+        // The bar at the bottom: red dot + time, "Cancel" (or how to cancel / lock), send.
+        sendBtn = roundBtn(Icons20.SEND, GREEN, Txt.send) { if (state == REVIEW) sendReview() else stopTo(TO_SEND) }
+        sendBtn.visibility = View.INVISIBLE
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundColor(s.surface)
+        bar.setPadding(a.dp(16), 0, a.dp(8), 0)
+        bar.isClickable = true
+        bar.addView(dot, lp(a.dp(10), a.dp(10)))
+        bar.addView(timeText, lp(a.dp(72), WRAP).apply { marginStart = a.dp(8) })
+        hintText.setOnClickListener { if (locked && state == REC) finish(false) }
+        bar.addView(hintText, lp(0, WRAP, 1f))
+        bar.addView(sendBtn)
+        addView(bar, flp(MATCH, barH, Gravity.BOTTOM))
+
+        // After pause: throw away, record more, the clip's strip to trim, send.
+        reviewBar.gravity = Gravity.CENTER_VERTICAL
+        reviewBar.setBackgroundColor(s.surface)
+        reviewBar.setPadding(a.dp(4), 0, a.dp(8), 0)
+        reviewBar.isClickable = true
+        reviewBar.addView(a.iconButton(R.drawable.ic_delete, s.onSurfaceVariant, Txt.delete) { finish(false) })
+        reviewBar.addView(toolBtn(SvgIcon(a, Icons20.CAMERA, s.onSurfaceVariant), Tx35.roundMore) { more() })
+        trimHost.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, a.dpf(8f))
+        }
+        trimHost.clipToOutline = true
+        reviewBar.addView(trimHost, lp(0, a.dp(40), 1f).apply { marginStart = a.dp(4); marginEnd = a.dp(8) })
+        reviewBar.addView(roundBtn(Icons20.SEND, GREEN, Txt.send) { sendReview() })
+        reviewBar.visibility = View.GONE
+        addView(reviewBar, flp(MATCH, barH, Gravity.BOTTOM))
+
+        player.surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, w: Int, h: Int) {
+                surface = android.view.Surface(st)
+                reviewFile?.let { playReview(it) }
+            }
+            override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, w: Int, h: Int) {}
+            override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                stopPlay()
+                surface?.release()
+                surface = null
+                return true
+            }
+            override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+        }
         alpha = 0f
         animate().alpha(1f).setDuration(160).start()
-        preview.scaleX = 0.6f
-        preview.scaleY = 0.6f
-        preview.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.6f)).start()
+        circle.scaleX = 0.6f
+        circle.scaleY = 0.6f
+        circle.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(OvershootInterpolator(1.6f)).start()
     }
 
-    private fun circleBtn(d: String, bg: Int, desc: String, click: () -> Unit): FrameLayout = FrameLayout(a).apply {
-        background = rippleRound(Color.WHITE, a.dpf(28f), bg)
+    private fun toolBtn(icon: View, desc: String, click: () -> Unit): FrameLayout = FrameLayout(a).apply {
+        background = rippleRound(Color.WHITE, a.dpf(20f))
         contentDescription = desc
         isClickable = true
-        setOnClickListener { click() }
-        addView(SvgIcon(a, d, Color.WHITE), flp(a.dp(26), a.dp(26), Gravity.CENTER))
-        layoutParams = lp(a.dp(56), a.dp(56))
+        setOnClickListener { if (Once.ok("round_tool", 400)) click() }
+        addView(icon, flp(a.dp(22), a.dp(22), Gravity.CENTER))
+        layoutParams = lp(a.dp(40), a.dp(40))
+    }
+
+    private fun roundBtn(d: String, bg: Int, desc: String, click: () -> Unit): FrameLayout = FrameLayout(a).apply {
+        background = rippleRound(Color.WHITE, a.dpf(20f), bg)
+        contentDescription = desc
+        isClickable = true
+        setOnClickListener { if (Once.ok("round_send", 600)) click() }
+        addView(SvgIcon(a, d, Color.WHITE), flp(a.dp(20), a.dp(20), Gravity.CENTER))
+        layoutParams = lp(a.dp(40), a.dp(40))
     }
 
     /** Starts the camera and the recording at once. */
@@ -580,48 +682,82 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
             if (closed) return@provider
             if (p == null) return@provider fail()
             provider = p
-            if (!bindAndRecord()) fail()
+            if (!bind() || !startPart()) fail()
         }
     }
 
-    private fun bindAndRecord(): Boolean {
+    private fun bind(): Boolean {
         val p = provider ?: return false
         return try {
             p.unbindAll()
             val pv = Preview.Builder().build()
             pv.setSurfaceProvider(preview.surfaceProvider)
-            val vc = VideoCapture.Builder(Cam.recorder(true)).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build()
-            p.bindToLifecycle(a, if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA, pv, vc)
-            videoCap = vc
-            val f = File(File(a.filesDir, "outbox").apply { mkdirs() }, "round_" + System.currentTimeMillis() + ".mp4")
-            file = f
-            var pending = vc.output.prepareRecording(a, FileOutputOptions.Builder(f).build())
+            val vc = videoCap ?: VideoCapture.Builder(Cam.recorder(true)).setMirrorMode(MirrorMode.MIRROR_MODE_ON_FRONT_ONLY).build().also { videoCap = it }
+            camera = p.bindToLifecycle(a, if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA, pv, vc)
+            applyFlash()
+            true
+        } catch (e: Throwable) {
+            Watch.caught(e, "v34_Camera.kt:roundBind")
+            false
+        }
+    }
+
+    /**
+     * A new part of the clip. A later part starts on the camera of the first one (so the parts can be
+     * glued without re-encoding), then moves to the chosen camera at once.
+     */
+    @androidx.annotation.OptIn(markerClass = [androidx.camera.video.ExperimentalPersistentRecording::class])
+    private fun startPart(): Boolean {
+        val vc = videoCap ?: return false
+        val want = front
+        val first = firstFront
+        if (first != null && first != front) {
+            front = first
+            if (!bind()) {
+                front = want
+                bind()
+            }
+        }
+        return try {
+            val f = File(File(a.filesDir, "outbox").apply { mkdirs() }, "round_" + System.currentTimeMillis() + "_" + parts.size + ".mp4")
+            current = f
+            var pending = vc.output.prepareRecording(a, FileOutputOptions.Builder(f).build()).asPersistentRecording()
             if (Cam.granted(a, android.Manifest.permission.RECORD_AUDIO)) pending = pending.withAudioEnabled()
+            switchTo = if (front != want) want else null
             recording = pending.start(Cam.main) { ev -> onRecord(ev, f) }
-            start = SystemClock.elapsedRealtime()
+            if (firstFront == null) firstFront = front
+            segStart = SystemClock.elapsedRealtime()
+            state = REC
+            showRecording()
             tick()
             true
         } catch (e: Throwable) {
             Watch.caught(e, "v34_Camera.kt:round")
+            current = null
             false
         }
     }
 
     private val ticker = Runnable { tick() }
 
+    private fun recordedMs(): Long = partMs.sum() + if (state == REC) SystemClock.elapsedRealtime() - segStart else 0L
+
     private fun tick() {
-        if (recording == null || closed) return
-        val ms = SystemClock.elapsedRealtime() - start
-        timeText.text = Cam.clock(ms)
-        ringView.f = (ms.toFloat() / MAX_MS).coerceIn(0f, 1f)
+        if (state != REC || closed) return
+        val ms = recordedMs()
+        timeText.text = clock10(ms)
+        dot.alpha = if ((ms / 500) % 2 == 0L) 1f else 0.25f
+        ringView.f = ms.toFloat() / MAX_MS
         ringView.invalidate()
-        if (ms >= MAX_MS) return finish(true)
+        if (ms >= MAX_MS) return stopTo(if (locked) TO_REVIEW else TO_SEND)
         main.postDelayed(ticker, 100)
     }
 
+    private fun clock10(ms: Long): String = String.format(Locale.US, "%d:%02d,%d", ms / 60000, (ms / 1000) % 60, (ms / 100) % 10)
+
     /** Finger moved while holding: far left throws it away, up locks it (hands free). */
     fun drag(dx: Float, dy: Float) {
-        if (locked || closed) return
+        if (locked || closed || state != REC) return
         val toLeft = if (a.rtl3) dx else -dx
         hintText.alpha = (1f - toLeft / a.dpf(140f)).coerceIn(0.2f, 1f)
         if (toLeft > a.dpf(140f)) return finish(false)
@@ -631,28 +767,290 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
     fun lock() {
         if (locked || closed) return
         locked = true
-        hintText.text = Tx6.roundLocked
+        hintText.text = Txt.cancel
+        hintText.setTextColor(s.primary)
         hintText.alpha = 1f
-        buttons.visibility = View.VISIBLE
-        buttons.alpha = 0f
-        buttons.animate().alpha(1f).setDuration(180).start()
+        hintText.isClickable = true
+        sendBtn.visibility = View.VISIBLE
+        pauseBtn.visibility = View.VISIBLE
+        pauseBtn.alpha = 0f
+        pauseBtn.animate().alpha(1f).setDuration(180).start()
     }
 
-    /** Finger lifted: sends, unless it was locked (then ✓ / ✕ decide). */
+    /** Finger lifted: sends, unless it was locked (then the buttons decide). */
     fun release() {
-        if (!locked) finish(true)
+        if (!locked && state == REC) stopTo(TO_SEND)
+    }
+
+    /** The screen went away (call, home): the clip stops and waits to be played, trimmed or sent. */
+    fun background() {
+        when (state) {
+            REC -> stopTo(TO_REVIEW)
+            REVIEW -> try { mp?.pause() } catch (e: Throwable) {}
+        }
     }
 
     private fun flip() {
-        // Switching cameras while recording would cut the clip: only before it really starts (first second).
-        if (SystemClock.elapsedRealtime() - start > 1000 || recording == null) return
+        if (closed || state == STOPPING) return
         front = !front
-        val old = file
-        file = null
-        try { recording?.close() } catch (e: Throwable) {}
+        if (!bind()) {
+            front = !front
+            bind()
+            a.errorNote(Tx6.camFailed)
+        }
+    }
+
+    private fun toggleFlash() {
+        flash = !flash
+        flashIcon.set(if (flash) Icons20.FLASH else Icons20.FLASH_OFF)
+        applyFlash()
+    }
+
+    /** The back camera lights its lamp; the front one turns the screen white and bright around the circle. */
+    private fun applyFlash() {
+        val cam = camera
+        val screen = flash && front && state != REVIEW
+        try {
+            if (cam != null && cam.cameraInfo.hasFlashUnit()) cam.cameraControl.enableTorch(flash && !front && state != REVIEW)
+        } catch (e: Throwable) {}
+        setBackgroundColor(if (screen) Color.WHITE else alpha(Color.BLACK, 0.82f))
+        try {
+            val lp = a.window.attributes
+            lp.screenBrightness = if (screen) 1f else oldBrightness
+            a.window.attributes = lp
+        } catch (e: Throwable) {}
+    }
+
+    private fun showRecording() {
+        stopPlay()
+        reviewFile = null
+        player.visibility = View.GONE
+        reviewBar.visibility = View.GONE
+        bar.visibility = View.VISIBLE
+        tools.visibility = View.VISIBLE
+        if (locked) pauseBtn.visibility = View.VISIBLE
+        trimHost.removeAllViews()
+        trim = null
+        applyFlash()
+    }
+
+    private fun stopTo(next: Int) {
+        if (state != REC || closed) return
+        after = next
+        state = STOPPING
+        main.removeCallbacks(ticker)
+        pauseBtn.visibility = View.INVISIBLE
+        if (next == TO_SEND) hintText.text = Tx6.roundSaving
+        val r = recording ?: return settle()
+        try { r.stop() } catch (e: Throwable) { recording = null; current = null; settle() }
+    }
+
+    private fun onRecord(ev: VideoRecordEvent, f: File) {
+        if (f !== current) {
+            if (ev is VideoRecordEvent.Finalize) f.delete()
+            return
+        }
+        if (ev is VideoRecordEvent.Start) {
+            // A later part began on the first part's camera: now to the one chosen.
+            val to = switchTo ?: return
+            switchTo = null
+            val r = recording
+            try { r?.pause() } catch (e: Throwable) {}
+            front = to
+            if (!bind()) {
+                front = !to
+                bind()
+            }
+            try { r?.resume() } catch (e: Throwable) {}
+            return
+        }
+        if (ev !is VideoRecordEvent.Finalize) return
+        val dur = (ev.recordingStats.recordedDurationNanos / 1_000_000L)
         recording = null
-        old?.delete()
-        bindAndRecord()
+        current = null
+        if (Cam.usable(ev, f) && dur >= 300) {
+            parts.add(f)
+            partMs.add(dur)
+        } else f.delete()
+        if (closed) return dropAll()
+        if (state == REC) {
+            // Stopped by itself (no space, camera lost): keep what there is.
+            main.removeCallbacks(ticker)
+            state = STOPPING
+            after = TO_REVIEW
+        }
+        settle()
+    }
+
+    /** The clip stopped: to the player, out, or into the bin. */
+    private fun settle() {
+        if (closed) return
+        val next = after
+        after = 0
+        if (next == TO_DROP || parts.isEmpty()) {
+            dropAll()
+            return close()
+        }
+        if (next == TO_SEND && partMs.sum() < 800) {
+            dropAll()
+            return close()
+        }
+        glue { file ->
+            if (closed) return@glue
+            if (next == TO_SEND) sendParts(0L, -1L) else review(file)
+        }
+    }
+
+    /** Several parts become one file (same camera settings: no re-encoding). */
+    private fun glue(done: (File) -> Unit) {
+        if (parts.size == 1) return done(parts[0])
+        val list = ArrayList(parts)
+        val out = File(File(a.filesDir, "outbox"), "round_" + System.currentTimeMillis() + "_all.mp4")
+        Thread {
+            val ok = Mp4Join.join(list, out)
+            main.post {
+                if (closed) {
+                    out.delete()
+                    return@post
+                }
+                if (ok) {
+                    val total = partMs.sum()
+                    list.forEach { it.delete() }
+                    parts.clear()
+                    partMs.clear()
+                    parts.add(out)
+                    partMs.add(total)
+                }
+                done(parts.last())
+            }
+        }.start()
+    }
+
+    private fun review(f: File) {
+        state = REVIEW
+        reviewFile = f
+        // v38: the camera lets go while the clip plays and its strip is made (camera + player + frame reader at
+        // once crashed some phones' video hardware, natively).
+        applyFlash()
+        try { provider?.unbindAll() } catch (e: Throwable) {}
+        camera = null
+        bar.visibility = View.GONE
+        tools.visibility = View.INVISIBLE
+        pauseBtn.visibility = View.INVISIBLE
+        reviewBar.visibility = View.VISIBLE
+        applyFlash()
+        val ms = partMs.last()
+        val t = TrimBar(a, s, f.absolutePath, ms)
+        t.onChange = { st, _ -> try { mp?.seekTo(st.toInt()) } catch (e: Throwable) {} }
+        t.onDrag = { at -> try { mp?.seekTo(at.toInt()) } catch (e: Throwable) {} }
+        trimHost.removeAllViews()
+        trimHost.addView(t, flp(MATCH, MATCH))
+        trim = t
+        player.visibility = View.VISIBLE
+        if (surface != null) playReview(f)
+    }
+
+    private fun playReview(f: File) {
+        stopPlay()
+        val sf = surface ?: return
+        try {
+            val p = android.media.MediaPlayer()
+            p.setDataSource(f.absolutePath)
+            p.setSurface(sf)
+            p.setOnVideoSizeChangedListener { _, w, h -> fill(w, h) }
+            p.setOnPreparedListener {
+                if (mp !== it) return@setOnPreparedListener
+                it.seekTo((trim?.start ?: 0L).toInt())
+                it.start()
+                loop()
+            }
+            p.setOnCompletionListener { if (mp === it) { it.seekTo((trim?.start ?: 0L).toInt()); it.start() } }
+            p.setOnErrorListener { _, _, _ -> true }
+            p.prepareAsync()
+            mp = p
+        } catch (e: Throwable) {
+            Watch.caught(e, "v34_Camera.kt:roundPlay")
+        }
+    }
+
+    /** Fills the circle with the middle of the picture (no stretching). */
+    private fun fill(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val m = android.graphics.Matrix()
+        val r = w.toFloat() / h
+        if (r < 1f) m.setScale(1f, 1f / r, size / 2f, size / 2f) else m.setScale(r, 1f, size / 2f, size / 2f)
+        player.setTransform(m)
+    }
+
+    private val looper = Runnable { loop() }
+
+    private fun loop() {
+        main.removeCallbacks(looper)
+        val p = mp ?: return
+        val t = trim
+        try {
+            val pos = p.currentPosition.toLong()
+            if (t != null) {
+                if (pos >= t.end || pos < t.start - 300) p.seekTo(t.start.toInt())
+                t.playhead = pos
+                ringView.f = (pos - t.start).toFloat() / maxOf(1L, t.end - t.start)
+                ringView.invalidate()
+            }
+        } catch (e: Throwable) {}
+        if (state == REVIEW) main.postDelayed(looper, 40)
+    }
+
+    private fun togglePlay() {
+        val p = mp ?: return
+        try { if (p.isPlaying) p.pause() else p.start() } catch (e: Throwable) {}
+    }
+
+    private fun stopPlay() {
+        main.removeCallbacks(looper)
+        val p = mp ?: return
+        mp = null
+        try { p.release() } catch (e: Throwable) {}
+    }
+
+    /** The camera button after pause: records more onto the same clip. */
+    private fun more() {
+        if (state != REVIEW || closed) return
+        if (partMs.sum() >= MAX_MS - 500) return a.note(Tx35.roundFull)
+        state = 0
+        stopPlay()
+        if (!bind() || !startPart()) {
+            state = REVIEW
+            a.errorNote(Tx6.camFailed)
+        }
+    }
+
+    private fun sendReview() {
+        if (state != REVIEW) return
+        val t = trim
+        sendParts(t?.start ?: 0L, t?.end ?: -1L)
+    }
+
+    /** Out to the channel (when the parts couldn't be glued, they go one after the other). */
+    private fun sendParts(st: Long, en: Long) {
+        if (handed) return
+        handed = true
+        stopPlay()
+        val n = parts.size
+        for (i in 0 until n) {
+            val last = i == n - 1
+            val len = partMs[i]
+            onDone(parts[i], if (last) st.coerceIn(0L, len) else 0L, if (last && en > 0) en.coerceAtMost(len) else len)
+        }
+        parts.clear()
+        partMs.clear()
+        close()
+    }
+
+    private fun dropAll() {
+        parts.forEach { it.delete() }
+        parts.clear()
+        partMs.clear()
+        current?.delete()
     }
 
     private fun fail() {
@@ -662,34 +1060,29 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
 
     fun finish(keep: Boolean) {
         if (closed) return
-        if (recording == null && file == null) return close()
-        send = keep && SystemClock.elapsedRealtime() - start >= 800
-        main.removeCallbacks(ticker)
-        val r = recording
-        if (r == null) return close()
-        try { r.stop() } catch (e: Throwable) { close() }
-        hintText.text = if (send) Tx6.roundSaving else ""
-    }
-
-    private fun onRecord(ev: VideoRecordEvent, f: File) {
-        if (ev !is VideoRecordEvent.Finalize) return
-        // The clip of a camera that was switched away from: thrown away, recording goes on.
-        if (f !== file) {
-            f.delete()
-            return
+        when (state) {
+            REC -> stopTo(if (keep) TO_SEND else TO_DROP)
+            REVIEW -> if (keep) sendReview() else { dropAll(); close() }
+            STOPPING -> if (!keep) after = TO_DROP
+            else -> close()
         }
-        val dur = ev.recordingStats.recordedDurationNanos / 1_000_000L
-        recording = null
-        if (send && Cam.usable(ev, f) && dur >= 800) onDone(f, dur) else f.delete()
-        close()
     }
 
     fun close() {
         if (closed) return
         closed = true
         main.removeCallbacksAndMessages(null)
+        stopPlay()
         try { recording?.close() } catch (e: Throwable) {}
+        recording = null
+        try { if (camera?.cameraInfo?.hasFlashUnit() == true) camera?.cameraControl?.enableTorch(false) } catch (e: Throwable) {}
         try { provider?.unbindAll() } catch (e: Throwable) {}
+        try {
+            val lp = a.window.attributes
+            lp.screenBrightness = oldBrightness
+            a.window.attributes = lp
+        } catch (e: Throwable) {}
+        if (!handed) dropAll()
         animate().alpha(0f).setDuration(160).withEndAction {
             (parent as? ViewGroup)?.removeView(this)
             onClose()
@@ -697,6 +1090,110 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
     }
 
     val isLocked: Boolean get() = locked
+}
+
+/** Glues parts of one round video recorded with the same camera settings (no re-encoding). */
+object Mp4Join {
+    private fun track(e: android.media.MediaExtractor, prefix: String): Int {
+        for (i in 0 until e.trackCount) if (e.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)?.startsWith(prefix) == true) return i
+        return -1
+    }
+
+    private fun bytes(f: android.media.MediaFormat, k: String): java.nio.ByteBuffer? =
+        if (f.containsKey(k)) f.getByteBuffer(k)?.duplicate()?.apply { rewind() } else null
+
+    private fun int(f: android.media.MediaFormat, k: String): Int = if (f.containsKey(k)) f.getInteger(k) else -1
+
+    private fun same(x: android.media.MediaFormat, y: android.media.MediaFormat): Boolean {
+        val mf = android.media.MediaFormat.KEY_MIME
+        if (x.getString(mf) != y.getString(mf)) return false
+        for (k in listOf(android.media.MediaFormat.KEY_WIDTH, android.media.MediaFormat.KEY_HEIGHT, android.media.MediaFormat.KEY_SAMPLE_RATE, android.media.MediaFormat.KEY_CHANNEL_COUNT)) {
+            if (int(x, k) != int(y, k)) return false
+        }
+        for (k in listOf("csd-0", "csd-1")) if (bytes(x, k) != bytes(y, k)) return false
+        return true
+    }
+
+    private fun rotation(f: File): Int {
+        val r = android.media.MediaMetadataRetriever()
+        return try {
+            r.setDataSource(f.absolutePath)
+            r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+        } catch (e: Throwable) {
+            0
+        } finally {
+            try { r.release() } catch (e: Throwable) {}
+        }
+    }
+
+    fun join(parts: List<File>, out: File): Boolean {
+        val exs = ArrayList<android.media.MediaExtractor>()
+        var mux: android.media.MediaMuxer? = null
+        try {
+            for (f in parts) exs.add(android.media.MediaExtractor().apply { setDataSource(f.absolutePath) })
+            val v0 = track(exs[0], "video/")
+            if (v0 < 0) return false
+            val fv = exs[0].getTrackFormat(v0)
+            val withAudio = exs.all { track(it, "audio/") >= 0 }
+            val fa = if (withAudio) exs[0].getTrackFormat(track(exs[0], "audio/")) else null
+            val rot = rotation(parts[0])
+            for (k in 1 until exs.size) {
+                val e = exs[k]
+                val v = track(e, "video/")
+                if (v < 0 || !same(fv, e.getTrackFormat(v)) || rotation(parts[k]) != rot) return false
+                if (fa != null && !same(fa, e.getTrackFormat(track(e, "audio/")))) return false
+            }
+            val m = android.media.MediaMuxer(out.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            mux = m
+            m.setOrientationHint(rot)
+            val tv = m.addTrack(fv)
+            val ta = if (fa != null) m.addTrack(fa) else -1
+            m.start()
+            val buf = java.nio.ByteBuffer.allocate(4 shl 20)
+            val info = android.media.MediaCodec.BufferInfo()
+            var base = 0L
+            for (e in exs) {
+                val pairs = ArrayList<Pair<Int, Int>>()
+                pairs.add(track(e, "video/") to tv)
+                if (ta >= 0) pairs.add(track(e, "audio/") to ta)
+                // The part's own clock starts at its earliest sample (keeps sound and picture together).
+                var first = Long.MAX_VALUE
+                for ((src, _) in pairs) {
+                    e.selectTrack(src)
+                    e.seekTo(0L, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    if (e.sampleTime >= 0) first = minOf(first, e.sampleTime)
+                    e.unselectTrack(src)
+                }
+                if (first == Long.MAX_VALUE) continue
+                var end = base
+                for ((src, dst) in pairs) {
+                    e.selectTrack(src)
+                    e.seekTo(0L, android.media.MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                    while (true) {
+                        val n = e.readSampleData(buf, 0)
+                        if (n < 0) break
+                        val t = base + (e.sampleTime - first).coerceAtLeast(0L)
+                        val key = (e.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                        info.set(0, n, t, if (key) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                        m.writeSampleData(dst, buf, info)
+                        if (t > end) end = t
+                        e.advance()
+                    }
+                    e.unselectTrack(src)
+                }
+                base = end + 33_333L
+            }
+            m.stop()
+            return out.length() > 2048
+        } catch (t: Throwable) {
+            Watch.caught(t, "v34_Camera.kt:join")
+            return false
+        } finally {
+            try { mux?.release() } catch (e: Throwable) {}
+            exs.forEach { try { it.release() } catch (e: Throwable) {} }
+            if (out.exists() && out.length() <= 2048) out.delete()
+        }
+    }
 }
 
 /** The first square of the picture sheet: the live camera (when allowed), tap to open the full camera. */

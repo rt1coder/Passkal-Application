@@ -159,7 +159,7 @@ class SilentBell(private val a: BaseActivity, private val s: Mg, private val chI
         background = ripple(s.onSurface, null, oval(Color.WHITE))
         isClickable = true
         contentDescription = Tx35.silentOff
-        addView(icon, flp(a.dp(22), a.dp(22), Gravity.CENTER))
+        addView(icon, flp(a.dp(18), a.dp(18), Gravity.CENTER))
         draw(false)
         setOnClickListener {
             silent = !silent
@@ -249,7 +249,7 @@ class BoostSheet(private val a: V3Activity, private val ch: Channel, private val
         col.addView(a.text(Tx35.boostCount, Ty.labelMedium, s.onSurfaceVariant, 1).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP))
         btn.apply {
             gravity = Gravity.CENTER
-            background = ripple(s.onPrimary, null, rounded(s.primary, a.dpf(26f)))
+            background = ripple(s.onPrimary, rounded(s.primary, a.dpf(26f)), rounded(s.primary, a.dpf(26f)))
             isClickable = true
             setOnClickListener { boost() }
         }
@@ -279,10 +279,15 @@ class BoostSheet(private val a: V3Activity, private val ch: Channel, private val
     }
 
     private fun mineDone() {
-        btn.text = Tx35.boostDone
+        btn.text = "✓  " + Tx35.boostDone
         btn.isClickable = false
-        btn.background = rounded(s.surfaceContainerHighest, a.dpf(26f))
-        btn.setTextColor(s.onSurfaceVariant)
+        // v37: clearly visible when already boosted: an outlined button, not a dark block.
+        btn.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = a.dpf(26f)
+            setColor(alpha(s.onSurface, 0.06f))
+            setStroke(a.dp(2), alpha(s.onSurface, 0.45f))
+        }
+        btn.setTextColor(s.onSurface)
     }
 
     private fun boost() {
@@ -380,10 +385,13 @@ object BoostCard {
         head.addView(t, lp(0, WRAP, 1f).apply { marginStart = a.dp(12) })
         if (!ch.owned) {
             val done = Boosts.mine(a, ch.id)
-            head.addView(a.text(if (done) Tx35.boostedShort else Tx35.boostButton, Ty.labelLarge, if (done) s.onSurfaceVariant else s.onPrimary, 1).apply {
+            head.addView(a.text(if (done) "✓ " + Tx35.boostedShort else Tx35.boostButton, Ty.labelLarge, if (done) s.onSurface else s.onPrimary, 1).apply {
                 gravity = Gravity.CENTER
                 setPadding(a.dp(16), 0, a.dp(16), 0)
-                background = rounded(if (done) s.surfaceContainerHighest else s.primary, a.dpf(18f))
+                background = if (done) android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = a.dpf(18f)
+                    setStroke(a.dp(2), alpha(s.onSurface, 0.45f))
+                } else rounded(s.primary, a.dpf(18f))
             }, lp(WRAP, a.dp(36)))
         }
         card.addView(head, lp(MATCH, WRAP))

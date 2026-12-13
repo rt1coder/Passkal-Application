@@ -38,6 +38,12 @@ open class BaseActivity : AppCompatActivity() {
         Lang.ensure(this)
         s = Mg.of(this)
         window.setBackgroundDrawable(ColorDrawable(s.surface))
+        LaunchGuard.created(this)
+    }
+
+    override fun onDestroy() {
+        LaunchGuard.destroyed(this)
+        super.onDestroy()
     }
 
     /** Text size / font changed in settings since this screen was built: build it again. */
@@ -50,6 +56,7 @@ open class BaseActivity : AppCompatActivity() {
             recreate()
             return
         }
+        LaunchGuard.resumed()
         UpdateGate.resumed(this)
         Maintenance.resumed(this)
         LockGate.resumed(this)
@@ -177,6 +184,10 @@ open class BaseActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             val extras = intent.extras?.let { b -> b.keySet().sorted().joinToString(",") { k -> k + "=" + b.get(k) } }.orEmpty()
             if (!Once.ok("start:" + c.className + "|" + intent.action + "|" + extras, 700)) return
+            // v37: while a screen is still opening, no second screen starts (two taps on a slow phone), and a
+            // channel that is already open is brought back instead of opened again (a link to the same channel
+            // inside it no longer stacks page on page).
+            if (!LaunchGuard.allow(this, intent)) return
         }
         super.startActivity(intent, options)
     }
@@ -206,3 +217,53 @@ open class BaseActivity : AppCompatActivity() {
 
     val rtl: Boolean get() = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 }
+
+/**
+ * v37: one screen at a time. Every app screen is listed here while it lives. A new screen may not start while
+ * the last one is still opening (up to 2.5 s). A channel already open somewhere in the stack is shown again:
+ * the screens above it close (no endless pages of the same channel).
+ */
+object LaunchGuard {
+    private val stack = ArrayList<java.lang.ref.WeakReference<android.app.Activity>>()
+    private var openingSince = 0L
+    private var openingKey = ""
+
+    fun created(a: android.app.Activity) {
+        stack.removeAll { it.get() == null }
+        stack.add(java.lang.ref.WeakReference(a))
+    }
+
+    fun destroyed(a: android.app.Activity) {
+        stack.removeAll { it.get() == null || it.get() === a }
+    }
+
+    fun resumed() {
+        openingSince = 0L
+        openingKey = ""
+    }
+
+    private fun channelOf(a: android.app.Activity): Long =
+        if (a is V3ChannelActivity && !a.isFinishing) a.intent?.getLongExtra("id", 0L) ?: 0L else 0L
+
+    fun allow(from: android.app.Activity, intent: Intent): Boolean {
+        val now = System.currentTimeMillis()
+        val key = intent.component?.className.orEmpty()
+        if (openingSince > 0 && now - openingSince < 2500 && key == openingKey) return false
+        if (key == V3ChannelActivity::class.java.name) {
+            val id = intent.getLongExtra("id", 0L)
+            if (id != 0L && !intent.getBooleanExtra("room", false) && !intent.getBooleanExtra("cmtPick", false)) {
+                stack.removeAll { it.get() == null }
+                val i = stack.indexOfLast { w -> w.get()?.let { channelOf(it) == id } == true }
+                if (i >= 0) {
+                    // Already open: close what is above it (nothing when it is the screen you are on).
+                    for (k in stack.size - 1 downTo i + 1) stack[k].get()?.let { if (!it.isFinishing) it.finish() }
+                    return false
+                }
+            }
+        }
+        openingSince = now
+        openingKey = key
+        return true
+    }
+}
+

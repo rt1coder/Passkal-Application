@@ -1,0 +1,35 @@
+Passkal Attribution Licence, version 1.0
+
+Copyright (c) 2026 Passkal (https://passkalcom.web.app)
+
+Permission is granted, free of charge, to any person obtaining a copy of this
+software and its documentation (the "Software"), to use, copy, modify, merge,
+publish and distribute the Software, and to build their own projects on it,
+including commercial ones, subject to the following conditions:
+
+1. Attribution. Every project that uses the Software, or any substantial part
+   of it, must credit Passkal in a place users and developers can see, for
+   example a credits or notice file inside the project's assets folder
+   (such as "assets/CREDITS.txt") and, for apps, the About or Licences screen.
+   The credit must include:
+
+       Based on Passkal - https://passkalcom.web.app
+       Source: https://github.com/rt1coder/Passkal-Application
+
+2. This copyright notice and this licence must be included in all copies or
+   substantial parts of the Software.
+
+3. Names and marks. The name "Passkal" and its logo may not be used to name,
+   brand or promote a derived project, or to suggest it is official or endorsed
+   by Passkal, without written permission. A derived project must not present
+   itself as Passkal.
+
+4. Third-party components included in the Software keep their own licences.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

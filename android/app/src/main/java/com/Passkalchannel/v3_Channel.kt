@@ -265,6 +265,8 @@ class V3ChannelActivity : V3Activity() {
             composer?.hideRecorder()
         }
         VoicePlayer.stop()
+        RoundPlayer.stop()
+        roundRec?.background()
         roomBar?.pause()
         handler.removeCallbacks(refreshLoop)
         if (Pulse.currentOpen == ch.id) Pulse.currentOpen = 0L
@@ -473,10 +475,14 @@ class V3ChannelActivity : V3Activity() {
         pinBar = pb
         root.addView(pb, lp(MATCH, WRAP))
         drawPins()
+        root.addView(RoundBar(this, s), lp(MATCH, WRAP))
 
-        // History over the wallpaper.
+        // History over the wallpaper; v37: the wallpaper also runs behind the box at the bottom (a floating pill, as in Telegram).
+        val stage = FrameLayout(this)
+        stage.addView(ChatBackdrop.view(this, s) ?: WallpaperView(this, s), flp(MATCH, MATCH))
+        val body = column()
+        stage.addView(body, flp(MATCH, MATCH))
         val history = FrameLayout(this)
-        history.addView(ChatBackdrop.view(this, s) ?: WallpaperView(this, s), flp(MATCH, MATCH))
         scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             isFillViewport = true
@@ -502,19 +508,20 @@ class V3ChannelActivity : V3Activity() {
         welcomeHost = wh
         history.addView(wh, flp(MATCH, WRAP, android.view.Gravity.TOP).apply { setMargins(dp(12), dp(8), dp(12), 0) })
         AfterJoin.note(this, s, ch)?.let { wh.addView(it) }
-        root.addView(history, lp(MATCH, 0, 1f))
+        body.addView(history, lp(MATCH, 0, 1f))
         // v35: similar channels, under the chat right after you join.
         val sh = FrameLayout(this)
         similarHost = sh
-        root.addView(sh, lp(MATCH, WRAP))
+        body.addView(sh, lp(MATCH, WRAP))
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
 
         // Bottom: composer / join bar, and the search navigator in the same place.
-        bottomHost = FrameLayout(this).apply { setBackgroundColor(s.surfaceContainer) }
+        bottomHost = FrameLayout(this)
         if (ch.can("post")) {
             val c = Composer3(this, s, onPhotos = { openPhotoSheet() }, onFiles = { openFileSheet() }, onSend = { t, e -> postText(t, e) }, onVoice = { startVoice() })
             composer = c
             c.voiceTouch = { e -> voiceTouch(e) }
+            c.onSticker = { StickerSheet(this) { path -> sendSticker(path) }.show() }
             if (ch.cloud) c.setBell(SilentBell(this, s, ch.id))
             if (ch.cloud && Backend.REMOTE) {
                 c.onSchedule = { t, e ->
@@ -589,7 +596,8 @@ class V3ChannelActivity : V3Activity() {
         }
         selBottom = selB
         bottomHost.addView(selB, flp(MATCH, WRAP))
-        root.addView(bottomHost, lp(MATCH, WRAP))
+        body.addView(bottomHost, lp(MATCH, WRAP))
+        root.addView(stage, lp(MATCH, 0, 1f))
         return root
     }
 
@@ -820,6 +828,11 @@ class V3ChannelActivity : V3Activity() {
         host.addView(row, flp(MATCH, WRAP))
         host.addView(View(this).apply { setBackgroundColor(alpha(s.onSurface, 0.08f)) }, flp(MATCH, 1, Gravity.BOTTOM))
     }
+
+    /** v37: the channel this screen shows (a post link to it jumps here instead of opening it again). */
+    val channelId: Long get() = if (::ch.isInitialized) ch.id else 0L
+
+    fun jumpHere(p: Post) = jumpToPost(p)
 
     /** v35: "Show in channel" from the media page: goes to the post (older ones are brought in too) and flashes it. */
     private fun jumpToPost(p: Post) {
@@ -1064,6 +1077,7 @@ class V3ChannelActivity : V3Activity() {
         val plain = RichText.plain(v.text)
         if (plain.isNotBlank()) actions.add(SheetAction(Txt.copy, R.drawable.ic_content_copy) { copyNote(plain, Txt.messageCopied) })
         if (v.post.pending == 2) actions.add(SheetAction(Tx6.sendAgain, R.drawable.ic_refresh) { sendAgain(v.post) })
+        if (ch.cloud && v.post.cloud && v.post.pending == 0 && Backend.REMOTE) actions.add(SheetAction(Tx35.copyPostLink, R.drawable.ic_link) { PostLinks.copy(this, ch, v.post) })
         if ((ch.can("edit") || ch.can("post")) && plain.isNotBlank() && v.post.pending == 0) actions.add(SheetAction(Tx6.editPost, R.drawable.ic_edit) { editPost(v.post) })
         // v35: selecting is for deleting several at once (only those who may delete).
         if (v.post.pending == 0 && ch.can("del")) actions.add(SheetAction(Tx6.selectMsg, R.drawable.ic_check) { startSelect(v.post) })
@@ -1230,6 +1244,7 @@ class V3ChannelActivity : V3Activity() {
 
     private var voicePanel: RecordPanel? = null
     private var roundRec: RoundRecorder? = null
+    private var seqRound = 0
     private var holdAt = 0L
     private var holdX = 0f
     private var holdY = 0f
@@ -1296,20 +1311,22 @@ class V3ChannelActivity : V3Activity() {
             return
         }
         VoicePlayer.stop()
-        val r = RoundRecorder(this, s, onDone = { f, _ -> postRound(f) }, onClose = { roundRec = null })
+        val r = RoundRecorder(this, s, onDone = { f, st, en -> postRound(f, st, en) }, onClose = { roundRec = null })
         host.addView(r, flp(MATCH, MATCH))
         roundRec = r
         r.begin()
     }
 
-    private fun postRound(f: java.io.File) {
+    private fun postRound(f: java.io.File, st: Long = 0L, en: Long = -1L) {
         val app = applicationContext
         Thread {
             val info = VideoInfo.read(f.absolutePath)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (info == null) return@runOnUiThread errorNote(Tx6.videoBad)
-                VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, f.absolutePath, "", VideoEdits(0L, info.durMs, "1:1"), round = true))
+                val from = st.coerceIn(0L, maxOf(0L, info.durMs - 500L))
+                val to = if (en > from) minOf(en, info.durMs) else info.durMs
+                VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis() + "_" + (seqRound++), ch.id, f.absolutePath, "", VideoEdits(from, to, "1:1"), round = true))
                 renderPosts()
                 scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
             }
@@ -1538,6 +1555,12 @@ class V3ChannelActivity : V3Activity() {
         VideoQueue.pendingFor(this, ch.id).filter { it.album.isEmpty() }.forEach { j ->
             shownJobs.add(j.key)
             val holder = FrameLayout(this).apply { setPadding(dp(12), dp(4), dp(12), dp(4)) }
+            if (j.round) {
+                val side = dp(240)
+                holder.addView(RoundPending(this, s, j, side), FrameLayout.LayoutParams(side, side, if (rtl3) Gravity.END else Gravity.START))
+                col.addView(holder, lp(MATCH, WRAP))
+                return@forEach
+            }
             val info = if (j.w > 0 && j.h > 0) j.w.toFloat() / j.h else 16f / 9f
             val w = dp(240)
             val h = (w / info.coerceIn(0.5f, 2f)).toInt().coerceIn(dp(140), dp(320))
@@ -1586,6 +1609,14 @@ class V3ChannelActivity : V3Activity() {
             onVideoPick = if (cloud) ({ u -> openVideo(u, "") }) else null,
             onMixed = if (cloud) ({ p, v, cap -> mixedAlbum(p, v, cap) }) else null,
         ).show()
+    }
+
+    /** v38: a sticker goes out as a normal picture. */
+    private fun sendSticker(path: String) {
+        Thread {
+            val f = Stickers.toFile(this, path)
+            runOnUiThread { if (f != null && !isFinishing) postPhotos(listOf(Uri.fromFile(f)), "") }
+        }.start()
     }
 
     private fun postPhotos(uris: List<Uri>, caption: String) {
@@ -1945,6 +1976,7 @@ class V3ChannelActivity : V3Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        roundRec?.let { it.finish(false); return }
         if (composer?.closePanel() == true) return
         if (composer?.recording == true) {
             voicePanel?.cancelQuietly()
@@ -1984,6 +2016,7 @@ class Composer3(
     private val sendIcon = ImageView(act)
     private val counter = act.text("", Ty.labelSmall, s.onSurfaceVariant, 1)
     private var sendColor = 0
+    private val pill = if (s.dark) s.surfaceContainerHigh else s.surface
     private var ready = false
     private val preview = LinkPreviewBar(act, s)
     private val bellHost = FrameLayout(act)
@@ -1992,6 +2025,8 @@ class Composer3(
     /** v35: hold send → "Schedule message" (channel staff). */
     var onSchedule: ((String, String) -> Unit)? = null
     private var photoBtn: View? = null
+    private var stickerBtn: View? = null
+    var onSticker: (() -> Unit)? = null
     private var fileBtn: View? = null
     private val featuresChanged: () -> Unit = { applyFeatures() }
 
@@ -2004,6 +2039,7 @@ class Composer3(
     /** The dashboard's switches: photos & videos, files, voices, round videos. */
     fun applyFeatures() {
         photoBtn?.visibility = if (Features.media) View.VISIBLE else View.GONE
+        stickerBtn?.visibility = if (Features.media) View.VISIBLE else View.GONE
         fileBtn?.visibility = if (Features.files) View.VISIBLE else View.GONE
         if (!Features.round && roundMode) toggleRound()
         if (!Features.voice && !ready) {
@@ -2016,23 +2052,29 @@ class Composer3(
     init {
         orientation = VERTICAL
         Features.listen(featuresChanged)
-        setBackgroundColor(s.surfaceContainer)
+        // v37: no strip at the bottom: a floating pill over the wallpaper and a round button beside it (as in Telegram).
+        clipChildren = false
+        clipToPadding = false
         addView(schedHost, lp(MATCH, WRAP))
-        addView(preview, lp(MATCH, WRAP))
+        preview.background = rounded(pill, act.dpf(16f))
+        addView(preview, lp(MATCH, WRAP).apply { setMargins(act.dp(8), act.dp(4), act.dp(8), 0) })
         bar.gravity = Gravity.BOTTOM
+        bar.clipChildren = false
+        bar.clipToPadding = false
         bar.setPadding(act.dp(8), act.dp(6), act.dp(8), act.dp(8))
         addView(bar, lp(MATCH, WRAP))
         val field = act.row().apply {
             gravity = Gravity.BOTTOM
-            background = rounded(s.surfaceContainerHighest, act.dpf(24f))
+            background = rounded(pill, act.dpf(24f))
+            elevation = act.dpf(2f)
             minimumHeight = act.dp(48)
+            setPadding(act.dp(2), 0, act.dp(4), 0)
         }
-        // Photos and, right beside them, files (each hidden while the dashboard switches it off).
+        // Photos and, right beside them, files (each hidden while the dashboard switches it off): at the end of the pill.
         photoBtn = act.iconButton(R.drawable.ic_photo_library, s.onSurfaceVariant, Txt.attachPhoto) { onPhotos() }
-        field.addView(photoBtn)
         if (Rules6.FILES_ON) fileBtn = act.iconButton(R.drawable.ic_file, s.onSurfaceVariant, Tx3.files) { onFiles() }.apply {
             layoutParams = lp(act.dp(40), act.dp(48))
-        }.also { field.addView(it) }
+        }
         input.hint = Txt.message
         input.style(Ty.bodyLarge, s.onSurface)
         input.setHintTextColor(s.onSurfaceVariant)
@@ -2068,7 +2110,18 @@ class Composer3(
         emojiBtn.background = rippleRound(s.onSurface, act.dpf(20f))
         emojiBtn.contentDescription = Tx6.emojiButton
         emojiBtn.setOnClickListener { togglePanel() }
-        field.addView(emojiBtn, lp(act.dp(44), act.dp(48)))
+        field.addView(emojiBtn, 0, lp(act.dp(44), act.dp(48)))
+        // v38: stickers, right beside the pictures.
+        stickerBtn = FrameLayout(act).apply {
+            background = rippleRound(s.onSurface, act.dpf(20f))
+            contentDescription = Tx35.stickers
+            isClickable = true
+            setOnClickListener { onSticker?.invoke() }
+            addView(SvgIcon(act, Stickers.ICON, s.onSurfaceVariant), FrameLayout.LayoutParams(act.dp(24), act.dp(24), Gravity.CENTER))
+        }
+        field.addView(stickerBtn, lp(act.dp(40), act.dp(48)))
+        field.addView(photoBtn)
+        fileBtn?.let { field.addView(it) }
         // Typing again (tap in the box): back to the keyboard.
         input.setOnTouchListener { _, e ->
             if (e.actionMasked == android.view.MotionEvent.ACTION_UP && panel?.visibility == View.VISIBLE) showKeyboard()
@@ -2098,8 +2151,9 @@ class Composer3(
         }
         // Hold the mic to record (slide to the trash to delete, up to lock); a quick tap records hands-free.
         send.setOnTouchListener { _, e -> if (!ready && onVoice != null && Features.voice) voiceTouch?.invoke(e) ?: false else false }
+        send.elevation = act.dpf(2f)
         bar.addView(send, lp(act.dp(48), act.dp(48)).apply { marginStart = act.dp(6) })
-        sendColor = s.surfaceContainerHighest
+        sendColor = pill
         paintSend()
         applyFeatures()
     }
@@ -2241,7 +2295,7 @@ class Composer3(
             show.alpha = 0f
             show.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(200).setInterpolator(OvershootInterpolator(2.2f)).start()
         }
-        ValueAnimator.ofObject(ArgbEvaluator(), sendColor, if (now) s.primary else s.surfaceContainerHighest).apply {
+        ValueAnimator.ofObject(ArgbEvaluator(), sendColor, if (now) s.primary else pill).apply {
             duration = 180
             addUpdateListener {
                 sendColor = it.animatedValue as Int
