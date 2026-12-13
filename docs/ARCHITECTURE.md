@@ -11,7 +11,7 @@
 | Settings and counters | Cloudflare KV | Feature switches, release info, small cached values. |
 | Real-time | Durable Objects (class `PasskalRoom`) | Voice rooms (with Cloudflare Realtime SFU), the "pulse" line that tells phones something changed, and the rate-limit / upload-slot counters. |
 | Notifications | Firebase Cloud Messaging, Huawei Push Kit, Web Push | One topic per channel; private channels are never sent with their content. |
-| Website and dashboard | Firebase Hosting (static files) | Home page, download page, channel previews, ads and verification forms, feedback form, the admin dashboard (`/karwanroot`). |
+| Website and dashboard | Firebase Hosting (static files) | Home page, download page, channel previews, ads and verification forms, feedback form, the admin dashboard. |
 | E-mail | Gmail API (OAuth refresh token) | Codes and replies for ads and verification requests. |
 
 ## Request path
