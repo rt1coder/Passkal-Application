@@ -1,5 +1,5 @@
 
-/* ---------------- dashboard (karwanroot) API ---------------- */
+/* ---------------- dashboard API ---------------- */
 //
 // Sign-in: e-mail + password checked by Firebase Authentication (the Worker asks Google), and the
 // e-mail must be in the ADMIN_EMAILS secret. Then a 30-minute dashboard token (signed with a key

@@ -368,7 +368,7 @@ Generated from the source tree. Paths are relative to the repository root.
 | `server/worker/src/p2_accounts.js` | accounts & sign-in |
 | `server/worker/src/p3_channels.js` | channels |
 | `server/worker/src/p4_bans.js` | bans: 3 days to change our mind, then everything goes Ban: signed out at once; the key, the phone id and (network + phone model together) can't sign in or make accounts; the channels show "deleted for breaking the rules" to everyone; nothing is deleted yet (that is the 3-day backup) and the channel |
-| `server/worker/src/p5_admin.js` | dashboard (karwanroot) API Sign-in: e-mail + password checked by Firebase Authentication (the Worker asks Google), and the e-mail must be in the ADMIN_EMAILS secret. |
+| `server/worker/src/p5_admin.js` | dashboard API Sign-in: e-mail + password checked by Firebase Authentication (the Worker asks Google), and the e-mail must be in the ADMIN_EMAILS secret. |
 | `server/worker/src/p6_core.js` | error & crash log |
 | `server/worker/src/p7_push.js` | push notifications: FCM (phones with Google) and Push Kit (Huawei) One topic per channel, named with a secret (HMAC): nobody can guess a private channel's topic and listen to it from their own app. |
 | `server/worker/src/p8_release.js` | app releases: the APK on the official website The dashboard uploads an APK; the server checks it is signed with OUR key (OFFICIAL_SIGS) before it goes online, keeps it on R2, and serves it at /dl/passkal.apk. |
@@ -435,6 +435,5 @@ Generated from the source tree. Paths are relative to the repository root.
 | `web/public/privacy/index.html` | Privacy policy page. |
 | `web/public/terms/index.html` | Terms of use page. |
 | `web/public/apple/` (12 files) | iPhone web version (PWA) of Passkal. |
-| `web/public/karwanroot/` (3 files) | Admin dashboard (sign-in, users, channels, ads, verification, feedback, errors, features switches, releases). |
 | `web/public/passkalads/` (3 files) | Passkal Ads: the public form to request an ad (e-mail code, captcha, invoice). |
 | `web/public/verification/` (3 files) | Channel verification request page (e-mail code, proof video upload). |

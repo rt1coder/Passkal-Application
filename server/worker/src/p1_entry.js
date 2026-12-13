@@ -71,7 +71,7 @@ const RESERVED = new Set([
   "admin", "administrator", "support", "help", "helpdesk", "official", "system", "settings", "security",
   "root", "staff", "team", "moderator", "owner", "verify", "verified", "telegram", "null", "undefined",
   "about", "contact", "privacy", "terms", "report", "reports", "abuse", "notifications", "service",
-  "karwanroot", "dashboard", "ads",
+  "dashboard", "ads",
 ]);
 
 /** How bad each report reason is (5 = act now). The dashboard sorts by this. */
