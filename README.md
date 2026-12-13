@@ -1,0 +1,71 @@
+# Passkal Application
+
+Passkal is a channels platform for Android: people follow public or private channels, read and react to posts, comment, message a channel, watch 24-hour channel stories and join live voice rooms. Accounts need no phone number and no e-mail: an account is a 64-character key shown once.
+
+This repository holds the complete source of the three parts of Passkal, without any keys or secrets:
+
+| Folder | What it is | Runs on |
+|---|---|---|
+| `android/` | The Android app (Kotlin, no Jetpack Compose, views built in code) | Android 6.0 (API 23) and newer |
+| `server/worker/` | The whole backend API, one Cloudflare Worker built from numbered source parts | Cloudflare Workers + Durable Objects + R2 + KV |
+| `server/pwa_worker/` | A small worker that serves the iPhone web version | Cloudflare Workers |
+| `web/` | The official website, the admin dashboard and the public forms (ads, verification, feedback) | Firebase Hosting |
+| `docs/` | Architecture, every file's role, the API list, security model, third-party notices, deployment | - |
+
+## How the parts talk to each other
+
+```
+Android app  --HTTPS (signed requests, short-lived tokens)-->  Cloudflare Worker  --REST-->  Firestore (data)
+                                                                      |-->  R2 (pictures, videos, files)
+                                                                      |-->  KV (settings, release info)
+                                                                      |-->  Durable Objects (voice rooms, live updates, counters)
+                                                                      |-->  FCM / Huawei Push (notifications)
+Website / dashboard  --HTTPS-->  the same Worker (public and admin routes)
+```
+
+The app never talks to Firestore directly. Every rule, limit and permission is enforced by the Worker ("zero trust in the app"). See `docs/ARCHITECTURE.md` and `docs/SECURITY.md`.
+
+## Building
+
+Android app:
+
+```
+cd android
+./gradlew assembleRelease        # needs the signing values and push config from your own secrets
+```
+
+The real `android/app/packed/cfg/push.json` is generated at build time from secrets; the copy here holds placeholders. Toolchain: Android Gradle Plugin 8.13.2, Kotlin 2.0.21, compileSdk 36, minSdk 23.
+
+Server:
+
+```
+cd server/worker
+bash build.sh       # joins src/p1..p25 into worker.js
+node test.mjs       # end-to-end tests (fake Firestore, KV, R2, Durable Objects); prints ALL PASSED
+```
+
+Deploy `worker.js` as the Worker named in your Cloudflare account, with the bindings and secrets listed in `docs/DEPLOY.md`.
+
+Website:
+
+```
+cd web
+firebase deploy --only hosting
+```
+
+## Texts and languages
+
+All app texts live in two Python tables (`android/tools/texts.py`, `android/tools/texts35.py`), each line holding the English and the Modern Standard Arabic text. Running them regenerates the Kotlin text objects and `android/app/packed/lang/*.json`.
+
+## Documentation
+
+- `docs/ARCHITECTURE.md`: components, data model (Firestore collections), media storage, live updates, background jobs.
+- `docs/FILES.md`: every file in this repository and what it does.
+- `docs/API.md`: every server endpoint and the function that handles it.
+- `docs/SECURITY.md`: how the app and the server protect accounts, devices and content.
+- `docs/THIRD_PARTY.md`: libraries, fonts and their licences.
+- `docs/DEPLOY.md`: what each service needs (bindings, secrets, variables) to run.
+
+## Licence
+
+No licence has been chosen yet by the owner. Until a `LICENSE` file is added, the code is published for reading and review only; all rights are reserved by the owner. Third-party components keep their own licences (see `docs/THIRD_PARTY.md`).

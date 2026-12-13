@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="pk-api" content="https://passkal-pwa.passkalapp.workers.dev">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Passkal">
+<meta name="format-detection" content="telephone=no">
+<meta name="theme-color" content="#17181B">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Passkal</title>
+<link rel="manifest" href="/apple/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="stylesheet" href="/apple/app.css">
+<script src="/apple/core.js"></script>
+<script src="/apple/log.js" defer></script>
+<script src="/apple/lock.js" defer></script>
+<script src="/apple/media.js" defer></script>
+<script src="/apple/channel.js" defer></script>
+<script src="/apple/room.js" defer></script>
+<script src="/apple/push.js" defer></script>
+<script src="/apple/app.js" defer></script>
+</head>
+<body>
+<div id="app"></div>
+<noscript>Passkal</noscript>
+</body>
+</html>

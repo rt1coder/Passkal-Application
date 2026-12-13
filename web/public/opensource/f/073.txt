@@ -1,0 +1,94 @@
+package com.Passkalchannel
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+
+class AddMembersSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a) {
+    private val link = PublicLink.web(ch)
+
+    init {
+        val col = a.column().apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(a.dp(24), a.dp(4), a.dp(24), a.dp(24))
+        }
+        col.addView(a.text(Tx6.addMembers, Ty.titleLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(AvatarView(a, ch.title, 84, ch.photoPath), LinearLayout.LayoutParams(a.dp(84), a.dp(84)).apply { topMargin = a.dp(16) })
+        col.addView(a.text(ch.title, Ty.titleMedium, s.onSurface, 2).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(10) })
+        if (ch.username.isNotEmpty()) col.addView(a.text("@" + ch.username, Ty.bodyMedium, s.accent, 1).apply {
+            gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_LTR
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(2) })
+        col.addView(a.text(Tx6.addMembersSub, Ty.bodySmall, s.onSurfaceVariant, 3).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(10) })
+
+        val box = a.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(a.dp(16), a.dp(12), a.dp(8), a.dp(12))
+            background = ripple(s.onSurface, rounded(s.surfaceContainerHigh, a.dpf(16f)), rounded(Color.WHITE, a.dpf(16f)))
+            isClickable = true
+            setOnClickListener { copy() }
+        }
+        box.addView(a.text(link, Ty.bodyLarge, s.onSurface, 1).apply { textDirection = View.TEXT_DIRECTION_LTR }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        box.addView(SvgIcon(a, Icons20.COPY, s.primary), LinearLayout.LayoutParams(a.dp(20), a.dp(20)).apply { marginStart = a.dp(8); marginEnd = a.dp(8) })
+        col.addView(box, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(16) })
+
+        val btns = a.row().apply { gravity = Gravity.CENTER }
+        btns.addView(a.filledButton(Tx6.addMembersCopy, s, 48) { copy() }.apply {
+            background = rippleRound(s.onSurface, a.dpf(24f), s.surfaceContainerHighest)
+            setTextColor(s.onSurface)
+        }, LinearLayout.LayoutParams(0, a.dp(48), 1f).apply { marginEnd = a.dp(8) })
+        btns.addView(a.filledButton(Tx6.addMembersShare, s, 48) { share() }, LinearLayout.LayoutParams(0, a.dp(48), 1f).apply { marginStart = a.dp(8) })
+        col.addView(btns, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(16) })
+        content.addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
+    }
+
+    private fun copy() {
+        a.copyNote(link, Tx3.linkCopied)
+    }
+
+    private fun share() {
+        try {
+            val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, ch.title + "\n" + link)
+            LockGate.expectExternal()
+            a.startActivity(Intent.createChooser(i, ch.title))
+        } catch (e: Throwable) {
+            Watch.caught(e, "v32_Invite.kt:share")
+        }
+    }
+
+    companion object {
+
+        fun can(ch: Channel): Boolean = ch.cloud && ch.isPublic && ch.username.isNotEmpty() && ch.removed.isEmpty() && !ch.official
+
+        private fun p(ctx: Context) = ctx.getSharedPreferences("passkal_v32_addbar", Context.MODE_PRIVATE)
+
+        fun barWanted(ctx: Context, ch: Channel): Boolean = ch.owned && can(ch) && !p(ctx).getBoolean("x_${ch.id}", false)
+
+        fun barClosed(ctx: Context, ch: Channel) {
+            p(ctx).edit().putBoolean("x_${ch.id}", true).apply()
+        }
+
+        fun bar(a: V3Activity, s: Mg, ch: Channel): View {
+            val bar = a.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(a.dp(16), 0, a.dp(4), 0)
+                minimumHeight = a.dp(44)
+                setBackgroundColor(s.surfaceContainer)
+                isClickable = true
+                setOnClickListener { AddMembersSheet(a, ch).show() }
+            }
+            bar.addView(a.icon(R.drawable.ic_person_add, s.accent, 20))
+            bar.addView(a.text(Tx6.addMembers, Ty.labelLarge, s.accent, 1).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(0, WRAP, 1f))
+            bar.addView(a.iconButton(R.drawable.ic_close, s.onSurfaceVariant, Txt.close) {
+                barClosed(a, ch)
+                bar.visibility = View.GONE
+            })
+            return bar
+        }
+    }
+}

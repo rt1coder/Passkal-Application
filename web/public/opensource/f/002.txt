@@ -1,0 +1,123 @@
+package com.Passkalchannel
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import java.security.SecureRandom
+import java.util.Locale
+import org.json.JSONObject
+
+class PasskalAccount(val firstName: String, val lastName: String, val key: String)
+
+interface PasskalKeySource {
+
+    fun create(firstName: String, lastName: String, done: (key: String?, error: String?) -> Unit)
+
+    fun find(key: String, done: (account: PasskalAccount?, error: String?) -> Unit)
+}
+
+class LocalKeySource(private val ctx: Context) : PasskalKeySource {
+    private val prefs get() = ctx.getSharedPreferences("passkal_accounts", Context.MODE_PRIVATE)
+    private val device get() = ctx.getSharedPreferences("passkal_device", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+
+    override fun create(firstName: String, lastName: String, done: (key: String?, error: String?) -> Unit) {
+
+        val made = maxOf(device.getInt("created", 0), prefs.all.size)
+        if (made >= Rules6.ACCOUNTS_PER_DEVICE) {
+            main.postDelayed({ done(null, Tx6.deviceAccountLimit) }, 600)
+            return
+        }
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        val key = bytes.joinToString("") { String.format(Locale.US, "%02x", it.toInt() and 0xFF) }
+        val json = JSONObject().put("first_name", firstName).put("last_name", lastName)
+        prefs.edit().putString(Session.idForKey(key), json.toString()).apply()
+        device.edit().putInt("created", made + 1).apply()
+        main.postDelayed({ done(key, null) }, 900)
+    }
+
+    override fun find(key: String, done: (account: PasskalAccount?, error: String?) -> Unit) {
+        val raw = prefs.getString(Session.idForKey(key), null)
+        val account = raw?.let {
+            try {
+                val o = JSONObject(it)
+                PasskalAccount(o.optString("first_name"), o.optString("last_name"), key)
+            } catch (e: Throwable) { Watch.caught(e, "auth_PasskalKey.kt:54");
+                null
+            }
+        }
+        main.postDelayed({ done(account, null) }, 1100)
+    }
+}
+
+class RemoteKeySource(private val ctx: Context) : PasskalKeySource {
+    private fun device() = JSONObject().put("hash", DeviceSig.hash(ctx)).put("name", DeviceSig.name())
+
+    private fun keep(d: JSONObject) {
+        val uid = d.optString("uid")
+
+        if (d.optBoolean("locked") && uid.isNotEmpty()) LockState.loginLocked(ctx, uid)
+        Tokens.setPendingUid(uid)
+        Tokens.set(ctx, uid, d.optString("access"), d.optLong("ttl", 600), d.optString("refresh").ifEmpty { null })
+    }
+
+    override fun create(firstName: String, lastName: String, done: (key: String?, error: String?) -> Unit) {
+        val body = JSONObject().put("first_name", firstName).put("last_name", lastName).put("device", device())
+        Api.call(ctx, "POST", "/v1/accounts", body, auth = false) { r ->
+            val d = r.data
+            if (r.ok && d != null && PasskalKey.isValid(d.optString("key"))) {
+                keep(d)
+                done(d.optString("key"), null)
+            } else {
+
+                done(null, Tx6.serverError(r.error))
+            }
+        }
+    }
+
+    override fun find(key: String, done: (account: PasskalAccount?, error: String?) -> Unit) {
+        val body = JSONObject().put("key", key).put("device", device())
+        Api.call(ctx, "POST", "/v1/auth/key", body, auth = false) { r ->
+            val d = r.data
+            when {
+                r.ok && d != null -> {
+                    keep(d)
+                    done(PasskalAccount(d.optString("first_name"), d.optString("last_name"), key), null)
+                }
+                r.code == 404 -> done(null, null)
+
+                r.code == 403 && (r.error == "banned" || r.error == "banned_device") -> done(null, BANNED_PREFIX + Tx6.serverError(r.error))
+                else -> done(null, Tx6.serverError(r.error))
+            }
+        }
+    }
+}
+
+const val BANNED_PREFIX = "\u0001ban:"
+
+object PasskalKey {
+    const val LENGTH = 64
+
+    private var current: PasskalKeySource? = null
+
+    fun use(source: PasskalKeySource) {
+        current = source
+    }
+
+    fun source(ctx: Context): PasskalKeySource = current ?: (
+        if (Backend.REMOTE) RemoteKeySource(ctx.applicationContext) else LocalKeySource(ctx.applicationContext)
+    ).also { current = it }
+
+    private fun isHex(c: Char) = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F'
+
+    fun clean(text: CharSequence): String = text.filter { isHex(it) }.toString().lowercase(Locale.US)
+
+    fun isValid(key: String): Boolean = key.length == LENGTH && key.all { isHex(it) }
+
+    fun grouped(key: String): String =
+        key.chunked(16).joinToString("\n") { line -> line.chunked(4).joinToString(" ") }
+
+    fun masked(key: String): String =
+        if (key.length < 16) key else "${key.take(4)} ${key.substring(4, 8)} ••• ${key.takeLast(8).take(4)} ${key.takeLast(4)}"
+}

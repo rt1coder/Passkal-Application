@@ -1,0 +1,240 @@
+package com.Passkalchannel
+
+import android.content.Context
+
+class Reaction(val emoji: String, var count: Int, var chosen: Boolean = false)
+
+class Post(
+    var id: Int,
+
+    val date: Long,
+    var text: String,
+
+    val photo: IntArray? = null,
+    val photoAspect: Float = 1.33f,
+    var edited: Boolean = false,
+    val reactions: MutableList<Reaction> = mutableListOf(),
+
+    var imagePath: String? = null,
+) {
+
+    var cloud = false
+
+    var views = 0
+
+    var media: CloudMedia? = null
+
+    var album: List<CloudMedia> = emptyList()
+
+    var localAlbum: List<String> = emptyList()
+
+    var pending = 0
+
+    var cmt = -1
+    var faces: List<String> = emptyList()
+
+    var ents = ""
+
+    var call = ""
+
+    var rx: LinkedHashMap<String, Int> = LinkedHashMap()
+
+    var myRx = ""
+}
+
+class Channel(
+    val id: Long,
+    var title: String,
+    var username: String,
+    var about: String,
+    var subscribers: Int,
+    var verified: Boolean = false,
+    var muted: Boolean = false,
+    val pinned: Boolean = false,
+    var unread: Int = 0,
+    val posts: MutableList<Post>,
+
+    var photoPath: String? = null,
+    var isPublic: Boolean = true,
+    var inviteLink: String = "",
+
+    val owned: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis() / 1000L,
+) {
+
+    var photoKeys: List<String> = emptyList()
+
+    var discuss = false
+
+    var interest = ""
+
+    var perms: List<String> = emptyList()
+
+    fun can(p: String): Boolean = owned || perms.contains(p)
+
+    var pins: List<Post> = emptyList()
+
+    var version = 0
+
+    var cloud = false
+
+    var preview = false
+
+    var photoKey = ""
+
+    var lastText = ""
+    var lastAt = 0L
+
+    var lastPid = 0
+
+    var official = false
+
+    var removed = ""
+
+    var serverRev = 0L
+    var rev = 0L
+
+    var rxMode = "all"
+    var rxList: List<String> = emptyList()
+
+    val last: Post? get() = posts.lastOrNull()
+    val lastDate: Long get() = maxOf(last?.date ?: createdAt, lastAt)
+    fun nextPostId(): Int = (posts.maxOfOrNull { it.id } ?: 0) + 1
+    val link: String get() = PublicLink.web(this)
+}
+
+object Demo {
+    val channels: MutableList<Channel> = mutableListOf()
+    private var loadedFor: String? = null
+
+    fun load(ctx: Context) {
+        val who = Session.key(ctx)
+        if (loadedFor == who) return
+        channels.clear()
+        channels.addAll(Store.loadOwned(ctx))
+        channels.addAll(Store.loadJoined(ctx))
+
+        if (!Backend.REMOTE) {
+            val hidden = Store.hiddenDemo(ctx)
+            channels.addAll(SampleChannels.list.filter { it.id !in hidden })
+        }
+        loadedFor = who
+    }
+
+    fun reset() {
+        channels.clear()
+        loadedFor = null
+    }
+
+    fun find(id: Long): Channel? = channels.firstOrNull { it.id == id }
+
+    fun sorted(): List<Channel> =
+        channels.sortedWith(compareByDescending<Channel> { it.pinned }.thenByDescending { it.lastDate })
+
+    fun add(ctx: Context, ch: Channel) {
+        channels.add(0, ch)
+        save(ctx)
+    }
+
+    fun save(ctx: Context) {
+        Store.saveOwned(ctx, channels.filter { it.owned })
+        Store.saveJoined(ctx, channels.filter { !it.owned && it.cloud && !it.preview })
+    }
+
+    fun delete(ctx: Context, ch: Channel) {
+        channels.remove(ch)
+        if (ch.cloud && !ch.owned) {
+            save(ctx)
+            return
+        }
+        if (ch.owned) {
+            Images.delete(ch.photoPath)
+            ch.posts.forEach { Images.delete(it.imagePath) }
+            save(ctx)
+        } else {
+            Store.hideDemo(ctx, ch.id)
+        }
+    }
+
+    fun usernameTaken(name: String, except: Channel?): Boolean =
+        channels.any { it !== except && it.username.equals(name, ignoreCase = true) }
+}
+
+object SampleChannels {
+    private val now = System.currentTimeMillis() / 1000L
+    private fun ago(minutes: Int): Long = now - minutes * 60L
+    private const val DAY = 24 * 60
+    private fun c(hex: Long) = hex.toInt()
+
+    val list: List<Channel> = listOf(
+        Channel(
+            id = 2001, title = "Kotlin Weekly", username = "kotlin_weekly_demo",
+            about = "Kotlin news, tips and code every week.",
+            subscribers = 184300, verified = true, pinned = true, unread = 2, createdAt = ago(400 * DAY),
+            posts = mutableListOf(
+                Post(1, ago(DAY + 320), "Tip: use `buildList { }` when you need to fill a list step by step.\n\nval odd = buildList { for (i in 1..9) if (i % 2 == 1) add(i) }",
+                    reactions = mutableListOf(Reaction("🔥", 1240), Reaction("👍", 410))),
+                Post(2, ago(95), "Kotlin 2.x: the K2 compiler is now the default. Faster builds, smarter smart casts 🚀",
+                    photo = intArrayOf(c(0xFF7F52FF), c(0xFFE24462)), photoAspect = 1.7f,
+                    reactions = mutableListOf(Reaction("🚀", 980), Reaction("❤️", 312))),
+                Post(3, ago(92), "Read more in the release notes 👇", edited = true),
+            ),
+        ),
+        Channel(
+            id = 2002, title = "Android Dev", username = "android_dev_demo",
+            about = "Jetpack Compose, Material 3 and Android tips.",
+            subscribers = 256900, verified = true, unread = 5, createdAt = ago(600 * DAY),
+            posts = mutableListOf(
+                Post(1, ago(2 * DAY + 60), "Material 3 Expressive is here: new shapes, springy motion and bigger buttons.",
+                    photo = intArrayOf(c(0xFF3DDC84), c(0xFF073042)), photoAspect = 1.5f,
+                    reactions = mutableListOf(Reaction("😍", 2100), Reaction("👏", 640))),
+                Post(2, ago(240), "Compose tip: remember { } keeps a value across recompositions, rememberSaveable { } also survives rotation.",
+                    reactions = mutableListOf(Reaction("💡", 830))),
+                Post(3, ago(30), "Which do you use for new apps? 🤔\n1️⃣ Compose\n2️⃣ XML Views",
+                    reactions = mutableListOf(Reaction("1️⃣", 3400, true), Reaction("2️⃣", 720))),
+            ),
+        ),
+        Channel(
+            id = 2003, title = "عالم البرمجة", username = "code_world_demo",
+            about = "دروس ونصائح برمجة: Kotlin و Python وتطوير الويب.",
+            subscribers = 87450, unread = 1, createdAt = ago(300 * DAY),
+            posts = mutableListOf(
+                Post(1, ago(2 * DAY + 100), "نصيحة اليوم: اكتب الكود كأن الشخص الذي سيصونه يعرف عنوانك 😄",
+                    reactions = mutableListOf(Reaction("😂", 940), Reaction("💯", 120))),
+                Post(2, ago(65), "درس جديد: أساسيات Git بعشر دقائق — commit و branch و merge 👇",
+                    photo = intArrayOf(c(0xFF11998E), c(0xFF38EF7D)),
+                    reactions = mutableListOf(Reaction("❤️", 356))),
+            ),
+        ),
+        Channel(
+            id = 2004, title = "Python Tips", username = "python_tips_demo",
+            about = "One small Python trick a day 🐍",
+            subscribers = 143200, muted = true, unread = 14, createdAt = ago(500 * DAY),
+            posts = mutableListOf(
+                Post(1, ago(DAY + 30), "Swap two variables without a temp:\n\na, b = b, a",
+                    reactions = mutableListOf(Reaction("🐍", 1500))),
+                Post(2, ago(180), "f-strings can do math and formatting:\n\nf\"{price * 1.15:.2f}\"",
+                    reactions = mutableListOf(Reaction("👍", 760), Reaction("🔥", 280))),
+            ),
+        ),
+        Channel(
+            id = 2005, title = "Git & GitHub", username = "git_tips_demo",
+            about = "Git commands you will actually use.",
+            subscribers = 64100, createdAt = ago(200 * DAY),
+            posts = mutableListOf(
+                Post(1, ago(3 * DAY), "Undo the last commit but keep the changes:\n\ngit reset --soft HEAD~1",
+                    photo = intArrayOf(c(0xFF24292E), c(0xFF6E5494)), photoAspect = 1.6f,
+                    reactions = mutableListOf(Reaction("🙏", 2300))),
+            ),
+        ),
+        Channel(
+            id = 2006, title = "تطوير الويب", username = "webdev_ar_demo",
+            about = "HTML و CSS و JavaScript بالعربي 🌐",
+            subscribers = 39800, muted = true, createdAt = ago(150 * DAY),
+            posts = mutableListOf(
+                Post(1, ago(5 * DAY), "CSS: لتوسيط عنصر بسهولة استخدم\n\ndisplay: grid; place-items: center;",
+                    reactions = mutableListOf(Reaction("😍", 610), Reaction("❤️", 230))),
+            ),
+        ),
+    )
+}

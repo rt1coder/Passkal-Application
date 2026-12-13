@@ -1,0 +1,336 @@
+:root {
+  --bg:#F4F4F5;
+  --card:#FFFFFF;
+  --card2:#ECEDEF;
+  --line:#D9DADD;
+  --text:#1A1B1E;
+  --text2:#5F6368;
+  --accent:#2E5E91;
+  --gold:#B7860B;
+  --red:#C62828;
+  --green:#1E8E3E;
+  --font:system-ui,-apple-system,"Segoe UI","Noto Sans Arabic","Noto Sans",Tahoma,Arial,sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --bg:#18191B;
+    --card:#202124;
+    --card2:#2B2C30;
+    --line:#36373B;
+    --text:#ECECEE;
+    --text2:#A0A3A9;
+    --accent:#8FB3E0;
+    --gold:#E6B53C;
+    --red:#FF8A80;
+    --green:#81C784;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.7 var(--font);
+}
+a {
+  color: var(--accent);
+}
+.top {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 18px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  font-weight: 700;
+  font-size: 20px;
+  text-decoration: none;
+}
+.brand-sub {
+  color: var(--gold);
+}
+.logo {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background:
+    linear-gradient(
+      135deg,
+      #34343A,
+      #141416);
+  display: grid;
+  place-items: center;
+}
+.logo img {
+  width: 28px;
+  height: 28px;
+}
+.lang {
+  font: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.page {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 0 20px 30px;
+}
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px;
+  animation: rise .3s ease;
+}
+.center {
+  text-align: center;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.head h1 {
+  margin: 0;
+  font-size: 24px;
+}
+.timer {
+  font:
+    700 20px ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  color: var(--accent);
+  background: var(--card2);
+  border-radius: 12px;
+  padding: 4px 12px;
+  direction: ltr;
+}
+.timer.low {
+  color: var(--red);
+}
+.muted {
+  color: var(--text2);
+}
+.rows {
+  margin: 16px 0;
+  display: grid;
+  gap: 2px;
+}
+.rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rows dt {
+  color: var(--text2);
+}
+.rows dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: end;
+  word-break: break-all;
+}
+.acc dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.copy {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  background: var(--card2);
+  color: var(--accent);
+  border: 0;
+  border-radius: 8px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 18px;
+}
+.big {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  font: inherit;
+  font-weight: 700;
+  background: var(--card2);
+  color: var(--text);
+  border: 1.5px solid transparent;
+  border-radius: 16px;
+  padding: 20px 10px;
+  cursor: pointer;
+}
+.big:hover {
+  border-color: var(--accent);
+}
+.big svg {
+  width: 36px;
+  height: 36px;
+  fill: var(--accent);
+}
+.viewer {
+  border-radius: 16px;
+  overflow: hidden;
+  background: #000;
+  aspect-ratio: 3/4;
+  max-height: 70vh;
+  margin: 0 auto;
+}
+.viewer video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.shoot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+}
+.ghost {
+  font: inherit;
+  background: none;
+  border: 0;
+  color: var(--accent);
+  font-weight: 700;
+  cursor: pointer;
+  width: 80px;
+}
+.ghost-space {
+  width: 80px;
+}
+.shutter {
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 0;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+  padding: 0;
+}
+.shutter svg {
+  width: 76px;
+  height: 76px;
+}
+.shutter:active {
+  transform: scale(.92);
+}
+#thumb {
+  width: 120px;
+  height: 120px;
+  object-fit: cover;
+  border-radius: 14px;
+  margin: 4px auto 14px;
+  display: block;
+  opacity: .85;
+}
+.spin {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 4px solid var(--card2);
+  border-top-color: var(--accent);
+  margin: 10px auto;
+  animation: spin .8s linear infinite;
+}
+.done {
+  width: 110px;
+  height: 110px;
+  margin: 4px auto 0;
+  display: block;
+}
+.done circle {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 3;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  animation: draw .6s ease forwards;
+}
+.done path {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: draw .35s .5s ease forwards;
+}
+.lock {
+  width: 64px;
+  height: 64px;
+  fill: var(--gold);
+  margin: 6px auto 0;
+  display: block;
+}
+.error {
+  color: var(--red);
+  font-weight: 600;
+}
+.primary {
+  font: inherit;
+  font-weight: 700;
+  background: var(--text);
+  color: var(--bg);
+  border: 0;
+  border-radius: 12px;
+  padding: 12px 22px;
+  cursor: pointer;
+  margin-top: 8px;
+}
+.foot {
+  text-align: center;
+  color: var(--text2);
+  font-size: 14px;
+  padding: 24px 0 36px;
+}
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

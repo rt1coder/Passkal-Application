@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+*.jks
+*.keystore
+android/app/google-services.json
+android/app/agconnect-services.json
+server/worker/worker.js
+server/worker/worker.mjs
+server/worker/worker_v5.js
+node_modules/
+.firebase/

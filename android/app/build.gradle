@@ -1,0 +1,134 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+def ks = System.getenv('PK_KEYSTORE')
+def env = { String k -> (System.getenv(k) ?: '').replaceAll(/[\r\n]+\z/, '') }
+def pkLangDir = layout.buildDirectory.dir('generated/pklang').get().asFile
+
+android {
+    namespace 'com.Passkalchannel'
+    compileSdk 36
+
+    useLibrary 'org.apache.http.legacy'
+
+    defaultConfig {
+        applicationId 'com.Passkalchannel'
+        minSdk 23
+        targetSdk 34
+        versionCode 38
+        versionName '36'
+        multiDexEnabled true
+    }
+
+    signingConfigs {
+        release {
+            if (ks && file(ks).exists()) {
+                storeFile file(ks)
+                storePassword env('PK_KEYSTORE_PASSWORD')
+                keyAlias env('PK_KEY_ALIAS').trim()
+                keyPassword env('PK_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // R8 on: code shrunk and renamed. Calls work with it since v25's rules (the call engine's
+            // native code finds Java classes and methods by name; those are kept). CI checks every such
+            // name is still in the app, opens the app on an emulator and taps around before anything ships.
+            minifyEnabled true
+            shrinkResources false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (ks && file(ks).exists()) signingConfig signingConfigs.release
+        }
+    }
+
+    buildFeatures {
+        viewBinding true
+        buildConfig false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/*.kotlin_module', 'META-INF/DEPENDENCIES']
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    sourceSets {
+        main {
+            assets.srcDir(pkLangDir)
+        }
+    }
+}
+
+def pkAppId = android.defaultConfig.applicationId
+
+// Every data file under app/packed/**/*.json ships as assets/**/*.bin: gzip, then AES-CTR (read by Packed in v21_Pack.kt).
+tasks.register('pkLang') {
+    def src = file('packed')
+    inputs.dir(src)
+    outputs.dir(pkLangDir)
+    doLast {
+        pkLangDir.deleteDir()
+        pkLangDir.mkdirs()
+        def key = java.security.MessageDigest.getInstance('SHA-256').digest(('pl|' + pkAppId + '|r9|v1').getBytes('UTF-8'))
+        def rnd = new java.security.SecureRandom()
+        def files = []
+        src.eachFileRecurse(groovy.io.FileType.FILES) { if (it.name.endsWith('.json')) files << it }
+        files.sort { it.path }.each { f ->
+            def text = f.getText('UTF-8')
+            new groovy.json.JsonSlurper().parseText(text)
+            def rel = src.toPath().relativize(f.toPath()).toString().replace(File.separator, '/')
+            def target = new File(pkLangDir, rel.substring(0, rel.length() - 5) + '.bin')
+            target.parentFile.mkdirs()
+            def bos = new ByteArrayOutputStream()
+            def gz = new java.util.zip.GZIPOutputStream(bos)
+            gz.write(text.getBytes('UTF-8'))
+            gz.close()
+            byte[] iv = new byte[16]
+            rnd.nextBytes(iv)
+            def c = javax.crypto.Cipher.getInstance('AES/CTR/NoPadding')
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, new javax.crypto.spec.SecretKeySpec(key, 'AES'), new javax.crypto.spec.IvParameterSpec(iv))
+            byte[] enc = c.doFinal(bos.toByteArray())
+            target.withOutputStream { o ->
+                o.write('PKL1'.getBytes('US-ASCII'))
+                o.write(iv)
+                o.write(enc)
+            }
+        }
+    }
+}
+
+tasks.named('preBuild') { dependsOn 'pkLang' }
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'com.google.firebase:firebase-messaging:23.4.1'
+    implementation 'com.huawei.hms:push:6.12.0.300'
+    implementation 'com.huawei.agconnect:agconnect-core:1.8.1.300'
+    implementation 'com.airbnb.android:lottie:6.4.1'
+    implementation 'io.github.webrtc-sdk:android:144.7559.05'
+    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    // v34 camera: CameraX 1.6.0 (Google, developer.android.com/jetpack/androidx/releases/camera, stable 2026-03-25)
+    implementation 'androidx.camera:camera-core:1.6.0'
+    implementation 'androidx.camera:camera-camera2:1.6.0'
+    implementation 'androidx.camera:camera-lifecycle:1.6.0'
+    implementation 'androidx.camera:camera-video:1.6.0'
+    implementation 'androidx.camera:camera-view:1.6.0'
+}

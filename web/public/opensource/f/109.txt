@@ -1,0 +1,36 @@
+-repackageclasses
+-ignorewarnings
+-dontwarn **
+-dontnote **
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,Exceptions,*Annotation*
+-renamesourcefileattribute SourceFile
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class org.webrtc.** { *; }
+-keep class livekit.org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+-keep class J.** { *; }
+-keep class org.chromium.** { *; }
+-keep @interface **.CalledByNative
+-keep @interface **.CalledByNativeUnchecked
+-keepclasseswithmembers,includedescriptorclasses class * { @**.CalledByNative *; }
+-keepclasseswithmembers,includedescriptorclasses class * { @**.CalledByNativeUnchecked *; }
+-keepclasseswithmembers,includedescriptorclasses class * { native <methods>; }
+-keep class com.huawei.hms.** { *; }
+-keep class com.huawei.agconnect.** { *; }
+-keep class com.huawei.hianalytics.** { *; }
+-keep class com.huawei.updatesdk.** { *; }
+-keep class com.huawei.android.hms.** { *; }
+-keep interface com.huawei.hms.analytics.type.HAEventType { *; }
+-keep class com.google.firebase.** { *; }
+-keep class com.airbnb.lottie.** { *; }
+-keep class androidx.media3.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }
+-keepclassmembers enum * { public static **[] values(); public static ** valueOf(java.lang.String); }
+-keepclassmembers class * implements android.os.Parcelable { public static final ** CREATOR; }
+-keep class * extends android.app.Activity
+-keep class * extends android.app.Service
+-keep class * extends android.content.BroadcastReceiver
+-keep class * extends android.content.ContentProvider
+-keep class * extends android.app.Application

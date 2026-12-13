@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Passkal — قنوات تجمع المحتوى وتنظّمه</title>
+  <meta name="description" content="Passkal منصة قنوات: تابع القنوات التي تهمّك، وأنشئ قناتك، وابحث بالعربية والإنجليزية. بلا رقم هاتف وبلا تتبّع.">
+  <meta name="theme-color" content="#18191B">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="/assets/site.css">
+  <script src="/assets/site.js" defer></script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <button class="burger" id="menuBtn" type="button" aria-label="Menu" aria-controls="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg></button>
+      <a class="brand" href="/"><span class="logo"><img src="/assets/mark-light.svg" alt=""></span>Passkal</a>
+      <span class="spacer"></span>
+      <button class="lang" id="lang" type="button">English</button>
+    </header>
+    <div class="shade" id="shade" hidden></div>
+    <nav class="menu" id="menu" hidden>
+      <div class="menu-head"><span class="logo"><img src="/assets/mark-light.svg" alt=""></span><b>Passkal</b></div>
+      <a href="/"><span data-i18n="mHome">الرئيسية</span></a>
+      <a href="/download"><span data-i18n="download">تحميل مباشر</span></a>
+      <a href="/passkalads"><span data-i18n="mAds">الإعلانات على Passkal</span></a>
+      <a href="/verification"><span data-i18n="verifyLink">توثيق القنوات</span></a>
+      <a href="/opensource"><span data-i18n="mOs">المصادر المفتوحة</span></a>
+      <a href="#feedback" id="menuFb"><span data-i18n="mFb">إرسال ملاحظات</span></a>
+      <hr>
+      <a href="/privacy"><span data-i18n="privacy">سياسة الخصوصية</span></a>
+      <a href="/terms"><span data-i18n="terms">شروط الاستخدام</span></a>
+    </nav>
+
+    <main>
+      <div class="hero">
+        <div>
+          <h1 data-i18n="h1">قنوات تجمع المحتوى، وبحث يوصلك إليه بسرعة</h1>
+          <p data-i18n="lead">Passkal منصة قنوات تجمع المحتوى وتنظّم الوصول إليه: تابع القنوات التي تهمّك، وأنشئ قناتك، وابحث بالعربية والإنجليزية. بلا رقم هاتف، وبلا تتبّع.</p>
+          <div class="stores">
+            <span class="store" role="img" aria-label="Google Play">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 1H7C5.9 1 5 1.9 5 3v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2zm0 18H7V5h10v14z"/></svg>
+              <span><b>Google Play</b><small data-i18n="android">لهواتف أندرويد</small></span>
+              <span class="soon" data-i18n="soon">قريباً</span>
+            </span>
+            <span class="store" role="img" aria-label="AppGallery">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 1H7C5.9 1 5 1.9 5 3v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2zm0 18H7V5h10v14z"/></svg>
+              <span><b>AppGallery</b><small data-i18n="huawei">لهواتف هواوي</small></span>
+              <span class="soon" data-i18n="soon">قريباً</span>
+            </span>
+            <a class="store" href="/download" aria-label="APK">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 20h14v-2H5v2zm7-18v10.17l-3.59-3.58L7 10l5 5 5-5-1.41-1.41L13 12.17V2h-2z"/></svg>
+              <span><b data-i18n="download">تحميل مباشر</b><small data-i18n="apkSub">ملف APK من الموقع الرسمي</small></span>
+              <span class="soon" data-i18n="dlNow">تحميل</span>
+            </a>
+            <span class="store" role="img" aria-label="App Store">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17 1H7C5.9 1 5 1.9 5 3v18c0 1.1.9 2 2 2h10c1.1 0 2-.9 2-2V3c0-1.1-.9-2-2-2zm0 18H7V5h10v14z"/></svg>
+              <span><b>App Store</b><small data-i18n="ios">لأجهزة iPhone</small></span>
+              <span class="soon" data-i18n="later">لاحقاً</span>
+            </span>
+          </div>
+          <p class="note" data-i18n="iosNote">نسخة iPhone تأتي بعد نسختَي أندرويد، حتى تكتمل متطلبات سياسات Apple&rlm;.</p>
+        </div>
+      </div>
+
+      <section>
+        <h2 data-i18n="whatTitle">ماذا يقدّم Passkal</h2>
+        <div class="grid">
+          <div class="card">
+            <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"/></svg></span>
+            <h3 data-i18n="f1t">قنوات عامة وخاصة</h3>
+            <p data-i18n="f1">قناة عامة لها رابط مثل passkalcom.web.app/c/name ويجدها الجميع بالبحث، أو قناة خاصة لا يدخلها إلا من يملك رابطها.</p>
+          </div>
+          <div class="card">
+            <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg></span>
+            <h3 data-i18n="f2t">بحث بالعربية والإنجليزية</h3>
+            <p data-i18n="f2">يفهم اختلاف كتابة الحروف، ويجد القنوات حسب موضوعها لا اسمها فقط.</p>
+          </div>
+          <div class="card">
+            <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.6 10.79c.97-.67 1.65-1.77 1.65-2.79 0-2.26-1.75-4-4-4H7v14h7.04c2.09 0 3.71-1.7 3.71-3.79 0-1.52-.86-2.82-2.15-3.42zM10 6.5h3c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5h-3v-3zm3.5 9H10v-3h3.5c.83 0 1.5.67 1.5 1.5s-.67 1.5-1.5 1.5z"/></svg></span>
+            <h3 data-i18n="f3t">منشورات بتنسيق</h3>
+            <p data-i18n="f3">نصوص حتى 4000 حرف وصور وفيديوهات، مع نص عريض، ونص مخفي بتشويش متحرك، وروابط آمنة تُعرض كاملة قبل فتحها.</p>
+          </div>
+          <div class="card">
+            <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12.65 10A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/></svg></span>
+            <h3 data-i18n="f4t">دخول بمفتاح</h3>
+            <p data-i18n="f4">حسابك مفتاح من 64 حرفاً يظهر مرة واحدة فقط، ونحتفظ ببصمته المشفّرة لا بالمفتاح نفسه. لا رقم هاتف ولا بريد.</p>
+          </div>
+          <div class="card">
+            <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span>
+            <h3 data-i18n="f5t">إعلانات لا تتبّعك</h3>
+            <p data-i18n="f5">إعلان واحد واضح أعلى القنوات، ولا يجمع أي معلومات عنك أو عن قنواتك.</p>
+          </div>
+          <div class="card">
+            <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm7 10c0 4.52-2.98 8.69-7 9.93-4.02-1.24-7-5.41-7-9.93V6.3l7-3.11 7 3.11V11z"/></svg></span>
+            <h3 data-i18n="f6t">ثقة صفرية</h3>
+            <p data-i18n="f6">التطبيق لا يثق بشيء على الهاتف: كل قرار وكل حد يتحقق منه خادم Passkal&rlm;.</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 data-i18n="privTitle">الخصوصية أولاً</h2>
+        <ul class="list">
+          <li data-i18n="p1">لا نطلب رقم هاتفك ولا بريدك الإلكتروني.</li>
+          <li data-i18n="p2">لا نبيع بياناتك، والإعلانات لا تتبّعك.</li>
+          <li data-i18n="p3">القنوات الخاصة تمنع لقطات الشاشة، ولا تظهر في البحث.</li>
+          <li data-i18n="p4">عند حذف حسابك تُحذف قنواتك ومنشوراتها وصورها نهائياً.</li>
+        </ul>
+      </section>
+      <section id="feedback">
+        <h2 data-i18n="fbTitle">أرسل ملاحظاتك</h2>
+        <p class="muted" data-i18n="fbLead">أخبرنا برأيك أو اقتراحك أو مشكلة واجهتك. يمكن إرسال ملاحظة واحدة كل فترة.</p>
+        <form class="fb" id="fbForm" novalidate>
+          <textarea id="fbText" maxlength="600" rows="5" data-i18n-ph="fbHint" placeholder="اكتب ملاحظاتك (600 حرف كحد أقصى)"></textarea>
+          <div class="fb-row"><span class="count" id="fbCount">0 / 600</span><button class="btn" id="fbSend" type="submit" data-i18n="fbSend">إرسال</button></div>
+          <p class="fb-msg" id="fbMsg" role="status" hidden></p>
+        </form>
+      </section>
+    </main>
+
+    <footer>
+      <span>© 2026 Passkal</span>
+      <a href="/download" data-i18n="download">تحميل مباشر</a>
+      <a href="/privacy" data-i18n="privacy">سياسة الخصوصية</a>
+      <a href="/terms" data-i18n="terms">شروط الاستخدام</a>
+      <a href="/verification" data-i18n="verifyLink">توثيق القنوات</a>
+      <a href="/passkalads">Passkal Ads</a>
+      <a href="/opensource">Open source</a>
+    </footer>
+  </div>
+</body>
+</html>

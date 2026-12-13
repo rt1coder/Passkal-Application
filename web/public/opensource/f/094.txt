@@ -1,0 +1,418 @@
+package com.Passkalchannel
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
+
+object Rules6 {
+
+    const val FILE_MAX_BYTES = 20L * 1024L * 1024L
+
+    const val IMAGE_MAX_BYTES = 50L * 1024L * 1024L
+    const val IMAGE_MAX_PIXELS = 150_000_000L
+    const val IMAGE_MAX_SIDE = 20_000
+
+    const val IMAGE_OUT_SIDE = 2048
+
+    const val PHOTOS_PER_DAY = 20
+
+    const val CHANNELS_PER_ACCOUNT = 10
+    const val ACCOUNTS_PER_DEVICE = 2
+    const val PINS_MAX = 5
+    const val SEARCH_MAX = 60
+    const val USERNAME_MIN = 5
+    const val REPORT_NOTE_MAX = 300
+
+    const val FILES_ON = true
+}
+
+object Hash6 {
+    fun sha256(bytes: ByteArray): String {
+        val d = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val sb = StringBuilder(d.size * 2)
+        for (b in d) sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
+        return sb.toString()
+    }
+
+    fun sha256(text: String): String = sha256(text.toByteArray(Charsets.UTF_8))
+}
+
+object DeviceSig {
+    @Volatile private var cached: String? = null
+
+    fun hash(ctx: Context): String {
+        cached?.let { return it }
+        @SuppressLint("HardwareIds")
+        val androidId = try {
+            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+        } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:78");
+            ""
+        }
+        val h = Hash6.sha256("passkal-device-v1|$androidId|${appSignature(ctx)}|${Build.MANUFACTURER}|${Build.MODEL}")
+        cached = h
+        return h
+    }
+
+    fun name(): String = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(60)
+
+    @Suppress("DEPRECATION")
+    fun appSignature(ctx: Context): String = try {
+        val pm = ctx.packageManager
+        val certs = if (Build.VERSION.SDK_INT >= 28) {
+            val info = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            info.signingInfo?.apkContentsSigners?.map { it.toByteArray() }
+        } else {
+            pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES).signatures?.map { it.toByteArray() }
+        }
+        certs?.firstOrNull()?.let { Hash6.sha256(it) }.orEmpty()
+    } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:100");
+        ""
+    }
+}
+
+object Vault {
+    private const val ALIAS = "passkal_vault_v1"
+    private const val PREFS = "passkal_vault"
+
+    private fun key(): SecretKey? {
+        if (Build.VERSION.SDK_INT < 23) return null
+        return try {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (ks.getKey(ALIAS, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+                init(
+                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build()
+                )
+                generateKey()
+            }
+        } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:127");
+            null
+        }
+    }
+
+    fun put(ctx: Context, name: String, value: String?) {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (value == null) {
+            p.remove(name).apply()
+            return
+        }
+        val k = key()
+        val stored = if (k == null) {
+            "p:" + value
+        } else {
+            try {
+                val c = Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(Cipher.ENCRYPT_MODE, k)
+                val out = c.doFinal(value.toByteArray(Charsets.UTF_8))
+                "g:" + Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(out, Base64.NO_WRAP)
+            } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:147");
+                null
+            }
+        }
+        if (stored == null) p.remove(name) else p.putString(name, stored)
+        p.apply()
+    }
+
+    fun get(ctx: Context, name: String): String? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(name, null) ?: return null
+        return try {
+            when {
+                raw.startsWith("p:") -> raw.substring(2)
+                raw.startsWith("g:") -> {
+                    val parts = raw.split(":")
+                    val k = key() ?: return null
+                    val c = Cipher.getInstance("AES/GCM/NoPadding")
+                    c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, Base64.decode(parts[1], Base64.NO_WRAP)))
+                    String(c.doFinal(Base64.decode(parts[2], Base64.NO_WRAP)), Charsets.UTF_8)
+                }
+                else -> null
+            }
+        } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:169");
+            null
+        }
+    }
+}
+
+object Backend {
+
+    const val REMOTE = true
+
+    const val REMOTE_REPORTS = true
+
+    const val API_BASE = "https://passkalapp.passkalapp.workers.dev"
+}
+
+object Tokens {
+    @Volatile private var access: String? = null
+    @Volatile private var accessUntil = 0L
+    @Volatile private var accessUid: String? = null
+    @Volatile private var pendingUid: String? = null
+
+    fun access(uid: String): String? =
+        if (uid == accessUid && System.currentTimeMillis() < accessUntil - 30_000L) access else null
+
+    fun set(ctx: Context, uid: String, accessToken: String, ttlSec: Long, refresh: String?) {
+        access = accessToken
+        accessUid = uid
+        accessUntil = System.currentTimeMillis() + ttlSec * 1000L
+        if (refresh != null) Vault.put(ctx, "refresh_$uid", refresh)
+    }
+
+    fun refresh(ctx: Context, uid: String): String? = Vault.get(ctx, "refresh_$uid")
+
+    fun expire(uid: String) {
+        if (uid == accessUid) accessUntil = 0L
+    }
+
+    fun clear(ctx: Context, uid: String) {
+        if (uid == accessUid) {
+            access = null
+            accessUid = null
+            accessUntil = 0L
+        }
+        Vault.put(ctx, "refresh_$uid", null)
+    }
+
+    fun setPendingUid(uid: String) {
+        pendingUid = uid
+    }
+
+    fun takePendingUid(): String? {
+        val u = pendingUid
+        pendingUid = null
+        return u
+    }
+}
+
+class ApiResult(val ok: Boolean, val code: Int, val data: JSONObject?, val error: String?)
+
+object SessionEnd {
+    @Volatile private var handling = false
+
+    fun ended(ctx: Context, uid: String) {
+        val app = ctx.applicationContext
+        Handler(Looper.getMainLooper()).post {
+            if (handling || Session.key(app) != uid || !Session.loggedIn(app)) return@post
+            handling = true
+            Watch.warn("session_ended", "refresh refused (401)")
+            Session.logOut(app)
+            Demo.reset()
+            android.widget.Toast.makeText(app, Tx6.sessionEnded, android.widget.Toast.LENGTH_LONG).show()
+            app.startActivity(android.content.Intent(app, V3LoginActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            handling = false
+        }
+    }
+}
+
+object Api {
+    private val pool = Executors.newFixedThreadPool(3)
+
+    private val fast = Executors.newFixedThreadPool(3)
+    private val fastPaths = setOf("/v1/posts/create", "/v1/posts/edit", "/v1/posts/delete", "/v1/comments/add", "/v1/comments/react", "/v1/posts/react", "/v1/media/upload")
+    private val main = Handler(Looper.getMainLooper())
+    private const val MAX_ANSWER = 1024 * 1024
+
+    fun call(
+        ctx: Context, method: String, path: String, body: JSONObject?, auth: Boolean = true,
+        asUid: String? = null, done: (ApiResult) -> Unit,
+    ) {
+        val app = ctx.applicationContext
+        val uid = asUid ?: Session.key(app)
+        (if (path in fastPaths) fast else pool).execute {
+            var r = once(app, method, path, body, if (auth) uid else null)
+            if (auth && r.code == 401 && refreshNow(app, uid)) r = once(app, method, path, body, uid)
+            if (auth && r.code == 403 && r.error == "attest_required" && AppAttest.fresh(app)) r = once(app, method, path, body, uid)
+
+            if (auth && r.code == 403 && r.error == "banned") BanEnd.banned(app)
+
+            if (auth && r.code == 423 && r.error == "locked") LockGate.hit(app)
+            main.post { done(r) }
+        }
+    }
+
+    private val refreshLock = Any()
+
+    fun refreshNow(ctx: Context, uid: String): Boolean = synchronized(refreshLock) {
+        if (Tokens.access(uid) != null) return@synchronized true
+        val refresh = Tokens.refresh(ctx, uid) ?: return@synchronized false
+        val r = once(ctx, "POST", "/v1/auth/refresh", JSONObject().put("refresh", refresh), null)
+        val d = r.data
+        if (!r.ok || d == null) {
+            if (r.code == 401) {
+
+                Tokens.clear(ctx, uid)
+                SessionEnd.ended(ctx, uid)
+            } else if (r.code == 403 && r.error == "banned") {
+                Tokens.clear(ctx, uid)
+                BanEnd.banned(ctx)
+            }
+            return@synchronized false
+        }
+        Tokens.set(ctx, uid, d.optString("access"), d.optLong("ttl", 600), d.optString("refresh").ifEmpty { null })
+        true
+    }
+
+    fun callSync(ctx: Context, path: String, body: JSONObject): Pair<JSONObject?, String?> {
+        val app = ctx.applicationContext
+        val uid = Session.key(app)
+        var r = once(app, "POST", path, body, uid)
+        if (r.code == 401 && refreshNow(app, uid)) r = once(app, "POST", path, body, uid)
+        if (r.code == 403 && r.error == "attest_required" && AppAttest.fresh(app)) r = once(app, "POST", path, body, uid)
+        if (r.code == 423 && r.error == "locked") LockGate.hit(app)
+        if (r.code == 0) return Pair(null, "network")
+        return if (r.ok) Pair(r.data ?: JSONObject(), null) else Pair(null, r.error ?: "network")
+    }
+
+    fun uploadPart(ctx: Context, id: String, n: Int, bytes: ByteArray, path: String = "/v1/video/part", sent: (Long) -> Unit): String? {
+        val app = ctx.applicationContext
+        val uid = Session.key(app)
+        for (attempt in 0..1) {
+            val token = Tokens.access(uid) ?: (if (refreshNow(app, uid)) Tokens.access(uid) else null) ?: return null
+            var conn: HttpURLConnection? = null
+            try {
+                conn = URL(Backend.API_BASE + path).openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 15_000
+                conn.readTimeout = 90_000
+                conn.instanceFollowRedirects = false
+                conn.doOutput = true
+                stamp(app, conn)
+                conn.setRequestProperty("Authorization", "Bearer $token")
+                conn.setRequestProperty("X-Id", id)
+                conn.setRequestProperty("X-Part", n.toString())
+                conn.setRequestProperty("Content-Type", "application/octet-stream")
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { o ->
+                    var off = 0
+                    var last = 0L
+                    while (off < bytes.size) {
+                        val len = minOf(64 * 1024, bytes.size - off)
+                        o.write(bytes, off, len)
+                        off += len
+                        val now = System.currentTimeMillis()
+                        if (now - last > 120) {
+                            last = now
+                            sent(off.toLong())
+                        }
+                    }
+                }
+                val code = conn.responseCode
+                val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+                if (code == 401 && attempt == 0) {
+                    Tokens.expire(uid)
+                    continue
+                }
+                if (code !in 200..299) return null
+                return JSONObject(text).optString("etag").ifEmpty { null }
+            } catch (e: Throwable) {
+                Watch.caught(e, "v6_Core.kt:uploadPart")
+                return null
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return null
+    }
+
+    fun stamp(ctx: Context, conn: HttpURLConnection) {
+        conn.setRequestProperty("X-Device", DeviceSig.hash(ctx))
+        conn.setRequestProperty("X-App-Sig", DeviceSig.appSignature(ctx))
+        conn.setRequestProperty("X-App-Ver", UpdateGate.version(ctx).toString())
+        conn.setRequestProperty("X-Request-Id", UUID.randomUUID().toString())
+        conn.setRequestProperty("X-Lang", if (Lang.isArabic(ctx)) "ar" else "en")
+    }
+
+    private fun once(ctx: Context, method: String, path: String, body: JSONObject?, uid: String?): ApiResult {
+        if (!Backend.API_BASE.startsWith("https://")) return ApiResult(false, 0, null, "no_server")
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(Backend.API_BASE + path).openConnection() as HttpURLConnection
+            conn.requestMethod = method
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 20_000
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            conn.setRequestProperty("Accept", "application/json")
+            stamp(ctx, conn)
+            if (uid != null) {
+                val token = Tokens.access(uid) ?: return ApiResult(false, 401, null, "token_expired")
+                conn.setRequestProperty("Authorization", "Bearer $token")
+            }
+            if (body != null) {
+                val bytes = body.toString().toByteArray(Charsets.UTF_8)
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { it.write(bytes) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_ANSWER) break
+                    out.write(buf, 0, n)
+                }
+                out.toString("UTF-8")
+            }.orEmpty()
+            val json = try {
+                JSONObject(text)
+            } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:318");
+                null
+            }
+            if (code >= 500 || code == 0) Watch.net(path, code, json?.optString("error"))
+            if (code == 426 && json?.optString("error") == "update_required") UpdateGate.hit()
+            if (code == 403 && json?.optString("error") == "unofficial_app") UpdateGate.hit()
+            ApiResult(code in 200..299, code, json, json?.optString("error")?.ifEmpty { null })
+        } catch (e: Throwable) { Watch.caught(e, "v6_Core.kt:322");
+            conn?.disconnect()
+            ApiResult(false, 0, null, "network")
+        }
+    }
+}
+
+object DailyPhotos {
+    private fun p(ctx: Context) = ctx.getSharedPreferences("passkal_v6_daily_" + Session.key(ctx).take(16), Context.MODE_PRIVATE)
+    private fun today(): Long = System.currentTimeMillis() / 86_400_000L
+
+    fun used(ctx: Context): Int {
+        val p = p(ctx)
+        return if (p.getLong("day", -1) == today()) p.getInt("count", 0) else 0
+    }
+
+    fun left(ctx: Context): Int = (Rules6.PHOTOS_PER_DAY - used(ctx)).coerceAtLeast(0)
+
+    fun add(ctx: Context, n: Int) {
+        if (n <= 0) return
+        p(ctx).edit().putLong("day", today()).putInt("count", used(ctx) + n).apply()
+    }
+}

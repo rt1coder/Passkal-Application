@@ -1,0 +1,215 @@
+<manifest
+	xmlns:android="http://schemas.android.com/apk/res/android">
+	<uses-permission android:name="android.permission.INTERNET" />
+	<uses-permission android:name="android.permission.RECORD_AUDIO" />
+	<uses-permission android:name="android.permission.CAMERA" />
+	<uses-feature android:name="android.hardware.camera.any" android:required="false" />
+	<uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+	<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+	<uses-permission android:name="android.permission.WAKE_LOCK" />
+	<uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
+	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+	<uses-permission android:name="com.Passkalchannel.permission.PROCESS_PUSH_MSG" />
+	<permission android:name="com.Passkalchannel.permission.PROCESS_PUSH_MSG" android:protectionLevel="signature" />
+	<permission android:name="com.Passkalchannel.permission.PUSH_PROVIDER" android:protectionLevel="signature" />
+	<permission android:name="com.Passkalchannel.permission.PUSH_WRITE_PROVIDER" android:protectionLevel="signature" />
+	<queries><intent><action android:name="com.huawei.hms.core.aidlservice" /></intent><intent><action android:name="com.huawei.hms.core" /></intent><package android:name="com.huawei.android.pushagent" /></queries>
+	<uses-permission android:name="com.Passkalchannel.permission.PUSH_PROVIDER" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+	<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+	<application
+		android:allowBackup="false"
+		android:icon="@mipmap/ic_launcher"
+		android:roundIcon="@mipmap/ic_launcher_round"
+		android:label="@string/app_name"
+		android:requestLegacyExternalStorage="true"
+		android:usesCleartextTraffic="true"
+		android:theme="@style/AppTheme">
+		<activity
+			android:name=".MainActivity"
+			android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"
+			android:hardwareAccelerated="true"
+			android:supportsPictureInPicture="true"
+			android:screenOrientation="portrait" />
+		<uses-library
+			android:name="org.apache.http.legacy"
+			android:required="false" />
+<activity
+    android:name=".StartActivity"
+    android:exported="true"
+    android:theme="@android:style/Theme.Translucent.NoTitleBar">
+    <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+    </intent-filter>
+</activity>
+<activity
+    android:name=".V3LoginActivity"
+    android:exported="false"
+    android:screenOrientation="portrait"
+    android:windowSoftInputMode="adjustResize" />
+<activity
+    android:name=".V3HomeActivity"
+    android:exported="false"
+    android:screenOrientation="portrait"
+    android:windowSoftInputMode="adjustResize" />
+<activity
+    android:name=".V3ChannelActivity"
+    android:exported="false"
+    android:screenOrientation="portrait"
+    android:windowSoftInputMode="adjustResize" />
+<activity android:name=".V31AdminsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".V31AdminRightsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name=".V33WebActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".V34CameraActivity" android:exported="false" android:screenOrientation="portrait" android:configChanges="keyboardHidden" />
+        <activity android:name=".V30CommentsActivity" android:exported="false" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <activity
+    android:name=".V3ChannelInfoActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V3SharedMediaActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V3ChannelEditActivity"
+    android:exported="false"
+    android:screenOrientation="portrait"
+    android:windowSoftInputMode="adjustResize" />
+<activity
+    android:name=".V3ProfileActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V3ProfileEditActivity"
+    android:exported="false"
+    android:screenOrientation="portrait"
+    android:windowSoftInputMode="adjustResize" />
+<activity
+    android:name=".V3SettingsActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V3DownloadSettingsActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V6HelpActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V8ThemeActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V8DeleteAccountActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".V11PrivacyActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".SettingsActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+<activity
+    android:name=".PasskalActivity"
+    android:exported="false" />
+<provider
+    android:name=".FilesProvider"
+    android:authorities="com.Passkalchannel.passkal.files"
+    android:exported="false"
+    android:grantUriPermissions="true" />
+<activity-alias
+    android:name=".V2LoginActivity"
+    android:exported="false"
+    android:targetActivity=".V3LoginActivity" />
+<activity-alias
+    android:name=".V2HomeActivity"
+    android:exported="false"
+    android:targetActivity=".V3HomeActivity" />
+<activity-alias
+    android:name=".V2ChannelActivity"
+    android:exported="false"
+    android:targetActivity=".V3ChannelActivity" />
+<activity-alias
+    android:name=".V2ChannelInfoActivity"
+    android:exported="false"
+    android:targetActivity=".V3ChannelInfoActivity" />
+<activity-alias
+    android:name=".V2ChannelEditActivity"
+    android:exported="false"
+    android:targetActivity=".V3ChannelEditActivity" />
+<activity-alias
+    android:name=".V2ProfileActivity"
+    android:exported="false"
+    android:targetActivity=".V3ProfileActivity" />
+<activity-alias
+    android:name=".ProfileEditActivity"
+    android:exported="false"
+    android:targetActivity=".V3ProfileEditActivity" />
+<service
+    android:name=".PasskalFcmService"
+    android:directBootAware="true"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="com.google.firebase.MESSAGING_EVENT" />
+    </intent-filter>
+</service>
+<service
+    android:name=".PasskalHmsService"
+    android:exported="false">
+    <intent-filter>
+        <action android:name="com.huawei.push.action.MESSAGING_EVENT" />
+    </intent-filter>
+</service>
+<meta-data
+    android:name="com.google.firebase.messaging.default_notification_icon"
+    android:resource="@drawable/ic_passkal" />
+<meta-data
+    android:name="com.google.firebase.messaging.default_notification_channel_id"
+    android:value="passkal_posts" />
+<meta-data
+    android:name="com.huawei.hms.client.appid"
+    android:value="appid=120042633" />
+<activity
+    android:name=".V16LockSetupActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+    <activity
+    android:name=".V21TextSizeActivity"
+    android:exported="false"
+    android:screenOrientation="portrait" />
+    <service
+    android:name=".V17RoomService"
+    android:exported="false"
+    android:foregroundServiceType="microphone|mediaPlayback" />
+<activity
+    android:name=".V18LinkActivity"
+    android:exported="true"
+    android:excludeFromRecents="true"
+    android:noHistory="true"
+    android:theme="@android:style/Theme.Translucent.NoTitleBar">
+    <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="passkal" android:host="c" />
+    </intent-filter>
+    <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="passkalcom.web.app" android:pathPrefix="/c/" />
+    </intent-filter>
+</activity>
+	</application>
+</manifest>

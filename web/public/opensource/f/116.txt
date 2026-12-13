@@ -1,0 +1,239 @@
+const CMT_MAX = 300;
+const CMT_THREAD_MAX = 300;
+const CMT_SLOW = [0, 3, 5, 10800];
+const CMT_GAP_MS = 1500;
+function cmtText(v) {
+  const t = String(v == null ? "" : v).replace(/[\u0000-\u0008\u000b-\u001f\u007f‎‏‪-‮⁦-⁩]/g, "").replace(/\n{3,}/g, "\n\n").trim();
+  if ([...t].length > CMT_MAX) throw new ApiError(400, "too_long");
+  return t;
+}
+function cmtOut(c, uid) {
+  return {
+    id: c.id,
+    uid: c.uid,
+    name: c.name || "",
+    photo: c.photo || "",
+    pid: c.pid || "",
+    text: c.text || "",
+    e: c.e || "",
+    rp: c.rp || null,
+    at: Number(c.at || 0),
+    rx: c.rx || {},
+    mine: c.ru && c.ru[uid] || "",
+    ents: Array.isArray(c.ents) ? c.ents : [],
+    v: !!c.v
+  };
+}
+async function discussChannel(fs, b, who) {
+  const id = channelId(b.channel);
+  const pid = Number(b.post);
+  if (!Number.isInteger(pid) || pid <= 0) throw new ApiError(400, "bad_id");
+  const [ch, post] = await Promise.all([readable(fs, id, who.uid), fs.get(`channels/${id}/posts/${pid}`)]);
+  if (!post) throw new ApiError(404, "not_found");
+  if (!post.data.cmt_on) throw new ApiError(403, "discuss_off");
+  return { id, ch, post };
+}
+async function discussPost(b, who, env) {
+  const fs = await firestore(env);
+  const id = channelId(b.channel);
+  const pid = Number(b.post);
+  if (!Number.isInteger(pid) || pid <= 0) throw new ApiError(400, "bad_id");
+  await ownedChannel(fs, id, who.uid);
+  const post = await fs.get(`channels/${id}/posts/${pid}`);
+  if (!post) throw new ApiError(404, "not_found");
+  const on = !!b.on;
+  if (on) {
+    await fs.commit([
+      fs.merge(`channels/${id}/posts/${pid}`, { cmt_on: true }, { updateTime: post.updateTime }),
+      fs.merge(`channels/${id}`, { discuss: true }, null, { rev: 1 })
+    ]);
+  } else {
+    await fs.commit([
+      fs.del(`channels/${id}/threads/${pid}`),
+      fs.merge(`channels/${id}/posts/${pid}`, { cmt_on: false, cmt_n: 0, cmt_faces: [] }, { updateTime: post.updateTime }),
+      fs.merge(`channels/${id}`, {}, null, { rev: 1 })
+    ]);
+  }
+  return json({ ok: true, post: pid, on });
+}
+async function threadOf(fs, id, pid) {
+  if (!Number.isInteger(pid) || pid <= 0) throw new ApiError(400, "bad_id");
+  return fs.get(`channels/${id}/threads/${pid}`);
+}
+async function threadChange(fs, id, pid, change) {
+  for (let i = 0; i < 3; i++) {
+    const t = await threadOf(fs, id, pid);
+    const d = t ? t.data : { post: pid, items: [], closed: false, rev: 0 };
+    const extra = await change(d);
+    if (extra === false) return d;
+    d.rev = Number(d.rev || 0) + 1;
+    const path = `channels/${id}/threads/${pid}`;
+    const w = t ? fs.set(path, d, { updateTime: t.updateTime }) : fs.create(path, d);
+    try {
+      await fs.commit([w, ...extra || []]);
+      return d;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "busy")) throw e;
+    }
+  }
+  throw new ApiError(409, "busy");
+}
+async function discussSet(b, who, env) {
+  const fs = await firestore(env);
+  const id = channelId(b.channel);
+  const ch = await ownedChannel(fs, id, who.uid);
+  const on = !!b.on;
+  if (on) {
+    await fs.commit([fs.merge(`channels/${id}`, { discuss: true }, { updateTime: ch.updateTime }, { rev: 1 })]);
+    return json({ discuss: true, slow: Number(ch.data.discuss_slow || 0) });
+  }
+  await fs.commit([fs.merge(`channels/${id}`, { discuss: false, discuss_slow: 0 }, { updateTime: ch.updateTime }, { rev: 1 })]);
+  const onPosts = await fs.query("posts", { field: "cmt_on", op: "EQUAL", value: true }, 500, { parent: `channels/${id}` });
+  if (onPosts.length) await fs.commit(onPosts.map((p) => fs.merge(`channels/${id}/posts/${p.id}`, { cmt_on: false, cmt_n: 0, cmt_faces: [] })));
+  for (let round = 0; round < 10; round++) {
+    const ts = await fs.query("threads", null, 300, { parent: `channels/${id}` });
+    if (!ts.length) break;
+    const writes = ts.map((t) => fs.del(`channels/${id}/threads/${t.id}`));
+    ts.forEach((t) => writes.push(fs.merge(`channels/${id}/posts/${t.id}`, { cmt_n: 0, cmt_faces: [] })));
+    try {
+      await fs.commit(writes);
+    } catch (e) {
+      await fs.commit(ts.map((t) => fs.del(`channels/${id}/threads/${t.id}`)));
+    }
+    if (ts.length < 300) break;
+  }
+  return json({ discuss: false });
+}
+async function discussSlow(b, who, env) {
+  const fs = await firestore(env);
+  const id = channelId(b.channel);
+  const ch = await staffChannel(fs, id, who.uid, "cmt");
+  const secs = Number(b.secs);
+  if (!CMT_SLOW.includes(secs)) throw new ApiError(400, "bad_time");
+  await fs.commit([fs.merge(`channels/${id}`, { discuss_slow: secs }, { updateTime: ch.updateTime })]);
+  return json({ slow: secs });
+}
+async function commentsList(b, who, env) {
+  const fs = await firestore(env);
+  const { id, ch } = await discussChannel(fs, b, who);
+  const pid = Number(b.post);
+  const t = await threadOf(fs, id, pid);
+  const d = t ? t.data : { items: [], closed: false, rev: 0 };
+  const rev = Number(d.rev || 0);
+  const base = { rev, closed: !!d.closed, slow: Number(ch.data.discuss_slow || 0), owner: canDo(ch, who.uid, "cmt"), own: ch.data.owner_uid === who.uid, oid: ch.data.owner_uid || "", me: who.uid };
+  if (b.rev !== void 0 && Number(b.rev) === rev && rev > 0) return json({ same: true, ...base });
+  return json({ ...base, items: (d.items || []).map((c) => cmtOut(c, who.uid)) });
+}
+async function commentAdd(b, who, env) {
+  const fs = await firestore(env);
+  const pid = Number(b.post);
+  const text = cmtText(b.text);
+  const e = String(b.e || "");
+  const emo = PK_IDS.includes(e) ? e : "";
+  if (!text && !emo) throw new ApiError(400, "empty");
+  const [{ id, ch }, acc] = await Promise.all([discussChannel(fs, b, who), fs.get(`accounts/${who.uid}`)]);
+  const a = acc ? acc.data : {};
+  const me = {
+    name: [a.first_name, a.last_name].filter(Boolean).join(" ").slice(0, 64) || "Passkal",
+    photo: a.photo_key || "",
+    pid: String(a.pid || ""),
+    v: !!a.verified
+  };
+  const ents = text ? cleanEnts(b.ents, text) : [];
+  const slow = Number(ch.data.discuss_slow || 0) * 1e3;
+  const isOwner = canDo(ch, who.uid, "cmt");
+  let made = null;
+  await threadChange(fs, id, pid, (d) => {
+    if (d.closed) throw new ApiError(403, "comments_closed");
+    const items = d.items || (d.items = []);
+    if (items.length >= CMT_THREAD_MAX) throw new ApiError(409, "thread_full");
+    const now = Date.now();
+    const mine = items.filter((c) => c.uid === who.uid);
+    const last = mine[mine.length - 1];
+    if (last && now - Number(last.at) < CMT_GAP_MS) throw new ApiError(429, "slow_down");
+    if (!isOwner && last && slow > 0 && now - Number(last.at) < slow) throw new ApiError(429, "slow_mode");
+    const same = text.toLowerCase() + "|" + emo;
+    if (mine.some((c) => String(c.text || "").toLowerCase() + "|" + (c.e || "") === same)) throw new ApiError(409, "duplicate");
+    let rp = null;
+    if (b.reply) {
+      const to = items.find((c) => c.id === String(b.reply));
+      if (to) rp = { id: to.id, name: to.name, text: String(to.text || (to.e ? "✨" : "")).slice(0, 80) };
+    }
+    made = { id: randomId(10), uid: who.uid, ...me, text, e: emo, rp, at: now, rx: {}, ru: {}, ...ents.length ? { ents } : {} };
+    items.push(made);
+    const faces = [];
+    for (let i = items.length - 1; i >= 0 && faces.length < 3; i--) {
+      const k = items[i].photo || "";
+      if (!faces.includes(k) && (k || !faces.includes(""))) faces.push(k);
+    }
+    return [fs.merge(`channels/${id}/posts/${pid}`, { cmt_n: items.length, cmt_faces: faces })];
+  });
+  return json({ comment: cmtOut(made, who.uid) });
+}
+async function commentDelete(b, who, env) {
+  const fs = await firestore(env);
+  const { id, ch } = await discussChannel(fs, b, who);
+  const pid = Number(b.post);
+  const cid = String(b.id || "");
+  const owner = canDo(ch, who.uid, "cmt");
+  await threadChange(fs, id, pid, (d) => {
+    const items = d.items || [];
+    const c = items.find((x) => x.id === cid);
+    if (!c) return false;
+    if (!owner && c.uid !== who.uid) throw new ApiError(403, "not_owner");
+    d.items = items.filter((x) => x.id !== cid);
+    return [fs.merge(`channels/${id}/posts/${pid}`, { cmt_n: d.items.length })];
+  });
+  return json({ ok: true });
+}
+async function commentsClear(b, who, env) {
+  const fs = await firestore(env);
+  const id = channelId(b.channel);
+  await staffChannel(fs, id, who.uid, "cmt");
+  const pid = Number(b.post);
+  if (!Number.isInteger(pid) || pid <= 0) throw new ApiError(400, "bad_id");
+  await fs.commit([fs.del(`channels/${id}/threads/${pid}`), fs.merge(`channels/${id}/posts/${pid}`, { cmt_n: 0, cmt_faces: [] })]);
+  return json({ ok: true });
+}
+async function commentsClose(b, who, env) {
+  const fs = await firestore(env);
+  const id = channelId(b.channel);
+  await ownedChannel(fs, id, who.uid);
+  const pid = Number(b.post);
+  const post = await fs.get(`channels/${id}/posts/${pid}`);
+  if (!post) throw new ApiError(404, "not_found");
+  if (!post.data.cmt_on) throw new ApiError(403, "discuss_off");
+  await threadChange(fs, id, pid, (d) => {
+    d.closed = !!b.on;
+  });
+  return json({ closed: !!b.on });
+}
+async function commentReact(b, who, env) {
+  const fs = await firestore(env);
+  const { id, ch } = await discussChannel(fs, b, who);
+  const pid = Number(b.post);
+  const cid = String(b.id || "");
+  const e = String(b.e || "");
+  const allowed = rxAllowed(rxSettings(ch.data));
+  if (e && !allowed.has(e)) throw new ApiError(400, "bad_reaction");
+  let out = null;
+  await threadChange(fs, id, pid, (d) => {
+    const c = (d.items || []).find((x) => x.id === cid);
+    if (!c) throw new ApiError(404, "not_found");
+    c.rx = c.rx || {};
+    c.ru = c.ru || {};
+    const had = c.ru[who.uid] || "";
+    if (had) {
+      c.rx[had] = Math.max(0, Number(c.rx[had] || 0) - 1);
+      if (!c.rx[had]) delete c.rx[had];
+      delete c.ru[who.uid];
+    }
+    if (e && e !== had) {
+      if (Object.keys(c.ru).length >= 500) throw new ApiError(409, "too_many");
+      c.rx[e] = Number(c.rx[e] || 0) + 1;
+      c.ru[who.uid] = e;
+    }
+    out = cmtOut(c, who.uid);
+  });
+  return json({ comment: out });
+}

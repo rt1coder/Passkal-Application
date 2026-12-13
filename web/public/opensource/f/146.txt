@@ -1,0 +1,52 @@
+(function() {
+  "use strict";
+  var DOC = document.body.getAttribute("data-doc") === "terms" ? "terms" : "privacy";
+  var API = "https://passkalapp.passkalapp.workers.dev/v1/public/" + DOC;
+  var EMPTY = {
+    privacy: { ar: "سياسة الخصوصية غير متاحة الآن. حاول مرة أخرى لاحقاً.", en: "The privacy policy isn't available right now. Please try again later." },
+    terms: { ar: "شروط الاستخدام غير متاحة الآن. حاول مرة أخرى لاحقاً.", en: "The terms of use aren't available right now. Please try again later." }
+  };
+  var UPDATED = { ar: "آخر تحديث: ", en: "Last updated: " };
+  function emptyText() {
+    return EMPTY[DOC][window.passkalLang === "en" ? "en" : "ar"];
+  }
+  var box = document.getElementById("policy");
+  var upd = document.getElementById("updated");
+  var tabAr = document.getElementById("tab-ar");
+  var tabEn = document.getElementById("tab-en");
+  var data = null;
+  var tab = "ar";
+  function show() {
+    if (!data) return;
+    var text = tab === "ar" ? data.ar || data.en : data.en || data.ar;
+    box.removeAttribute("data-i18n");
+    box.textContent = text || emptyText();
+    box.dir = tab === "ar" ? "rtl" : "ltr";
+    tabAr.setAttribute("aria-selected", String(tab === "ar"));
+    tabEn.setAttribute("aria-selected", String(tab === "en"));
+    upd.textContent = data.updated ? UPDATED[tab] + new Date(data.updated).toLocaleDateString(tab === "ar" ? "ar-u-nu-latn" : "en-GB", { year: "numeric", month: "long", day: "numeric" }) : "";
+  }
+  tabAr.addEventListener("click", function() {
+    tab = "ar";
+    show();
+  });
+  tabEn.addEventListener("click", function() {
+    tab = "en";
+    show();
+  });
+  document.addEventListener("passkal-lang", function(e) {
+    tab = e.detail === "en" ? "en" : "ar";
+    show();
+  });
+  tab = window.passkalLang === "en" ? "en" : "ar";
+  fetch(API, { method: "GET", credentials: "omit", cache: "no-store" }).then(function(r) {
+    if (!r.ok) throw new Error(String(r.status));
+    return r.json();
+  }).then(function(d) {
+    data = { ar: String(d.ar || ""), en: String(d.en || ""), updated: Number(d.updated) || 0 };
+    show();
+  }).catch(function() {
+    box.removeAttribute("data-i18n");
+    box.textContent = emptyText();
+  });
+})();

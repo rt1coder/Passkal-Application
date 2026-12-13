@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Passkal Ads — الدفع</title>
+  <meta name="theme-color" content="#18191B">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="stylesheet" href="/passkalpay/pay.css">
+  <script src="/passkalpay/pay.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><span class="logo"><img src="/assets/mark-light.svg" alt=""></span>Passkal <span class="brand-sub">Ads</span></a>
+    <button type="button" class="lang" id="lang">English</button>
+  </header>
+  <main class="page">
+    <section class="card" id="loading"><div class="spin"></div></section>
+
+    <section class="card" id="pay" hidden>
+      <div class="head">
+        <h1 data-t="title">إثبات الدفع</h1>
+        <div class="timer" id="timer">3:00</div>
+      </div>
+      <p class="muted" data-t="lead">ادفع المبلغ إلى الحساب أدناه، ثم صوّر إيصال الدفع أو اختر صورته.</p>
+      <dl class="rows">
+        <div><dt data-t="no">رقم الطلب</dt><dd dir="ltr" id="no"></dd></div>
+        <div><dt data-t="ad">الإعلان</dt><dd id="ad" dir="auto"></dd></div>
+        <div><dt data-t="amount">المبلغ</dt><dd dir="ltr" id="amount"></dd></div>
+        <div><dt data-t="method">طريقة الدفع</dt><dd id="method"></dd></div>
+        <div class="acc"><dt data-t="account">الحساب</dt><dd><span dir="ltr" id="account"></span><button type="button" class="copy" id="copy" data-t="copy">نسخ</button></dd></div>
+      </dl>
+      <div class="two">
+        <button type="button" class="big" id="cam">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-1.8c1.77 0 3.2-1.43 3.2-3.2S13.77 8.8 12 8.8 8.8 10.23 8.8 12s1.43 3.2 3.2 3.2z"/></svg>
+          <span data-t="camera">الكاميرا المباشرة</span>
+        </button>
+        <label class="big">
+          <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2zm-11-4 2.03 2.71L16 11l4 5H8l3-4zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6H2z"/></svg>
+          <span data-t="gallery">المعرض</span>
+        </label>
+      </div>
+      <p class="error" id="error" hidden></p>
+    </section>
+
+    <section class="card" id="camBox" hidden>
+      <div class="viewer"><video id="video" playsinline muted autoplay></video></div>
+      <div class="shoot-row">
+        <button type="button" class="ghost" id="camClose" data-t="cancel">إلغاء</button>
+        <button type="button" class="shutter" id="shoot" aria-label="Capture">
+          <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="none" stroke="currentColor" stroke-width="4"/><circle cx="32" cy="32" r="22" fill="currentColor"/></svg>
+        </button>
+        <span class="ghost-space"></span>
+      </div>
+    </section>
+
+    <section class="card center" id="sending" hidden>
+      <img id="thumb" alt="">
+      <div class="spin"></div>
+      <p data-t="sending">جارٍ إرسال إثبات الدفع…</p>
+    </section>
+
+    <section class="card center" id="sent" hidden>
+      <svg class="done" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-16"/></svg>
+      <h2 data-t="sentTitle">تم إرسال إثبات الدفع</h2>
+      <p data-t="sentText">سوف يتم نشر إعلانك خلال 15 دقيقة إلى ساعة إذا كان كل شيء على ما يرام.</p>
+    </section>
+
+    <section class="card center" id="closed" hidden>
+      <svg class="lock" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zM9 8V6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9z"/></svg>
+      <h2 id="closedTitle" data-t="closedTitle">سوف يتم غلق هذا الرابط</h2>
+      <p id="closedText" data-t="closedText">لا حاجة للدخول مرة أخرى. سنبلغك على البريد الإلكتروني الخاص بك:</p>
+      <p><b dir="ltr" id="closedEmail"></b></p>
+      <button type="button" class="primary" id="reopen" hidden data-t="reopen">فتح من جديد</button>
+    </section>
+  </main>
+  <footer class="foot">© 2026 Passkal · <a href="/privacy" data-t="privacy">الخصوصية</a> · <a href="/terms" data-t="terms">الشروط</a></footer>
+</body>
+</html>
