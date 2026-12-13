@@ -142,8 +142,25 @@ class V3ChannelInfoActivity : V3Activity() {
             col.addView(text(Tx6.officialChannel, Ty.bodyMedium, s.accent), lp(WRAP, WRAP).apply { topMargin = dp(4) })
         } else {
             col.addView(subLine, lp(WRAP, WRAP).apply { topMargin = dp(4) })
-            // v36: the channel's ID under its name, the same way as a profile's (tap the icon to copy).
-            if (ch.cloud) col.addView(IdLine.make(this, s, ch.id.toString(), ch.id.toString()) { copyNote(it, "✓ " + Txt.copied) }, lp(WRAP, WRAP).apply { topMargin = dp(2) })
+            // v36: the ID under the channel's name is its owner's own profile ID (the same number as on their
+            // profile), shown the same way (tap the icon to copy). Asked once from the server for older channels.
+            if (ch.cloud) {
+                val idBox = FrameLayout(this)
+                col.addView(idBox, lp(WRAP, WRAP).apply { topMargin = dp(2) })
+                val show = { pid: String ->
+                    idBox.removeAllViews()
+                    if (pid.isNotEmpty()) idBox.addView(IdLine.make(this, s, pid, pid) { copyNote(it, "✓ " + Tx6.pidCopied) })
+                }
+                val known = ChExtra.opid(this, ch.id)
+                show(known)
+                if (known.isEmpty() && Backend.REMOTE) Api.call(this, "POST", "/v1/channels/owner_id", org.json.JSONObject().put("id", ch.id)) { r ->
+                    val pid = r.data?.optString("pid").orEmpty()
+                    if (r.ok && pid.isNotEmpty() && !isFinishing) {
+                        ChExtra.put(this, ch.id, "opid", pid)
+                        show(pid)
+                    }
+                }
+            }
         }
 
         tiles = row()
@@ -154,7 +171,8 @@ class V3ChannelInfoActivity : V3Activity() {
         val info = card(s)
         val rows = ArrayList<View>()
         if (ch.official) {
-            // nothing but the description below
+            // v36: the Passkal channel shows only its @username (ThePasskal) above the description.
+            if (ch.username.isNotEmpty()) rows.add(infoRow(s, "@${ch.username}", Txt.username, R.drawable.ic_alternate_email, s.primary) { copyNote("@${ch.username}") })
         } else if (ch.isPublic && ch.username.isNotEmpty()) {
             rows.add(infoRow(s, "@${ch.username}", Txt.username, R.drawable.ic_alternate_email, s.primary) { copyNote("@${ch.username}") })
             rows.add(linkRow(PublicLink.web(ch), Tx3.publicLink))

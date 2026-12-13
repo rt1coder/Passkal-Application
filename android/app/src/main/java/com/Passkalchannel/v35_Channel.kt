@@ -51,6 +51,9 @@ object ChExtra {
         e.put("boosts", o.optInt("boosts", 0))
         e.put("story", o.optLong("story", 0L))
         e.put("es", o.optString("es"))
+        // v36: the owner's profile ID (kept if the server's copy doesn't have it yet but we asked for it before).
+        val known = mem[id]?.optString("opid").orEmpty()
+        e.put("opid", o.optString("owner_pid").ifEmpty { known })
         if (o.has("welcome")) e.put("welcome", o.optString("welcome"))
         if (o.has("autodel")) e.put("autodel", o.optLong("autodel", 0L))
         mem[id] = e
@@ -74,6 +77,7 @@ object ChExtra {
     fun dm(ctx: Context, id: Long): Int = get(ctx, id).optInt("dm", 0)
     fun story(ctx: Context, id: Long): Long = get(ctx, id).optLong("story", 0L)
     fun es(ctx: Context, id: Long): String = get(ctx, id).optString("es")
+    fun opid(ctx: Context, id: Long): String = get(ctx, id).optString("opid")
 }
 
 /* ---------- the arrow down (with the new posts' count) ---------- */

@@ -447,7 +447,7 @@ async function ensureOfficial(fs) {
     try {
       await fs.commit([fs.create(`channels/${OFFICIAL_ID}`, {
         title: "Passkal", about: "", is_public: true, owner_uid: ADMIN_UID, official: true, verified: true,
-        subscribers: 0, created_at: new Date(), next_post: 1, terms: [], tags: [], username: "",
+        subscribers: 0, created_at: new Date(), next_post: 1, terms: [], tags: [], username: OFFICIAL_USERNAME,
       })]);
     } catch (e) {
       if (!(e instanceof ApiError && e.code === "busy")) throw e;

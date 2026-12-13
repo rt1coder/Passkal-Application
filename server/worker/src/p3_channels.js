@@ -15,7 +15,9 @@ function channelOut(id, d, uid) {
   }
   const official = Number(id) === OFFICIAL_ID;
   return {
-    id: Number(id), title: d.title, about: d.about || "", username: official ? "" : d.username || "",
+    id: Number(id), title: d.title, about: d.about || "", username: official ? OFFICIAL_USERNAME : d.username || "",
+    // v36: the owner's own profile ID (the same number as on their profile); none for the Passkal channel.
+    owner_pid: official ? "" : String(d.owner_pid || ""),
     is_public: !!d.is_public, invite: d.is_public ? "" : (d.owner_uid === uid ? d.invite || "" : ""),
     subscribers: official ? 0 : Number(d.subscribers || 0), verified: official || !!d.verified,
     owned: !official && d.owner_uid === uid, official, removed: "",
@@ -81,6 +83,39 @@ function channelId(v) {
 
 let officialCache = { at: 0, doc: null };
 
+/** v36: the Passkal channel's @username (reserved: every name ending in "passkal" is taken for anyone else). */
+const OFFICIAL_USERNAME = "ThePasskal";
+
+/** Once: the Passkal channel gets its @username (search, links /c/ThePasskal). */
+async function officialUsername(env, fs) {
+  if ((await env.LIMITS.get("off_user")) === OFFICIAL_USERNAME) return 0;
+  const d = await fs.get(`channels/${OFFICIAL_ID}`);
+  if (!d) return 0;
+  await fs.commit([
+    fs.set(`usernames/${OFFICIAL_USERNAME.toLowerCase()}`, { kind: "channel", owner: OFFICIAL_ID, by: ADMIN_UID }),
+    fs.merge(`channels/${OFFICIAL_ID}`, { username: OFFICIAL_USERNAME }, null, { rev: 1 }),
+  ]);
+  await env.LIMITS.put("off_user", OFFICIAL_USERNAME);
+  officialCache.at = 0;
+  return 1;
+}
+
+/**
+ * v36: the channel's owner ID = the owner's profile ID. Kept on the channel (new channels get it when they are
+ * made); an older channel gets it the first time someone asks. Anyone who may read the channel may see it.
+ */
+async function channelOwnerId(b, who, env) {
+  const id = channelId(b.id);
+  const fs = await firestore(env);
+  const ch = await readable(fs, id, who.uid);
+  if (id === OFFICIAL_ID || ch.data.official) return json({ pid: "" });
+  if (ch.data.owner_pid) return json({ pid: String(ch.data.owner_pid) });
+  const acc = await fs.get(`accounts/${ch.data.owner_uid}`);
+  const pid = acc ? await pidEnsure(fs, ch.data.owner_uid, acc) : "";
+  if (pid) await fs.commit([fs.merge(`channels/${id}`, { owner_pid: String(pid) })]).catch(() => {});
+  return json({ pid: String(pid || "") });
+}
+
 async function officialDoc(fs, fresh = false) {
   if (!fresh && Date.now() - officialCache.at < 30000) return officialCache.doc;
   const d = await fs.get(`channels/${OFFICIAL_ID}`);
@@ -138,7 +173,7 @@ async function channelCreate(b, who, env) {
   const now = new Date();
   f.photo_key = await ownPicture(fs, b.photo, who.uid, true);
   const writes = [
-    fs.create(`channels/${id}`, { ...f, owner_uid: who.uid, subscribers: 1, verified: false, created_at: now, next_post: firstPost(b, 1), mv: 1 }),
+    fs.create(`channels/${id}`, { ...f, owner_uid: who.uid, owner_pid: String(acc.data.pid || ""), subscribers: 1, verified: false, created_at: now, next_post: firstPost(b, 1), mv: 1 }),
     ...inviteSwap(fs, "", f.invite, id),
     fs.create(`subscriptions/${who.uid}_${id}`, { uid: who.uid, channel: id, joined_at: now }),
     fs.set(`channels/${id}/members/${who.uid}`, { uid: who.uid, joined_at: now }),
@@ -147,7 +182,7 @@ async function channelCreate(b, who, env) {
   if (f.username) writes.push(fs.create(`usernames/${f.username.toLowerCase()}`, { kind: "channel", owner: id, by: who.uid }));
   await commitOr(fs, writes, f.username ? "username_taken" : "busy");
   await registryAdd(fs, id, f, who.uid, now);
-  return json({ channel: channelOut(id, { ...f, owner_uid: who.uid, subscribers: 1, created_at: now }, who.uid) });
+  return json({ channel: channelOut(id, { ...f, owner_uid: who.uid, owner_pid: String(acc.data.pid || ""), subscribers: 1, created_at: now }, who.uid) });
 }
 
 async function ownedChannel(fs, id, uid) {

@@ -238,9 +238,12 @@ Generated from the source tree. Paths are relative to the repository root.
 | `server/pwa_worker/worker.js` | Small Cloudflare Worker serving the iPhone web version. |
 | `server/worker/att_fixture.mjs` | Test fixture: a sample Android key-attestation certificate chain for the attestation tests. |
 | `server/worker/build.sh` | Joins the worker source parts (src/p1..p25) into one Cloudflare Worker file and checks it. |
+| `server/worker/clean.sh` | - |
 | `server/worker/dict_line.js` | Word list used by the server-side search normaliser. |
 | `server/worker/make_fixtures.py` | Creates the small media files used by the tests. |
 | `server/worker/test.mjs` | End-to-end tests of the whole API against a fake Firestore, KV, R2 and Durable Objects (run: node test.mjs). |
+| `server/worker/tools/same.mjs` | - |
+| `server/worker/tools/strip.mjs` | - |
 | `server/worker/fixtures/` (6 files) | Small test media file used by test.mjs. |
 
 ## Website: open-source viewer snapshot

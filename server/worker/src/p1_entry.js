@@ -286,6 +286,7 @@ async function route(request, env, ctx) {
     case "/v1/lock/fail": return lockFail(await body(request), await auth(request, env, device, true), env);
     case "/v1/me/status": return meStatus(await body(request), await auth(request, env, device), env);
     case "/v1/channels/settings": return channelSettings(await body(request), await auth(request, env, device), env);
+    case "/v1/channels/owner_id": return channelOwnerId(await body(request), await auth(request, env, device), env);
     case "/v1/channels/restrict": return channelRestrict(await body(request), await auth(request, env, device), env);
     case "/v1/channels/restricted": return restrictState(await body(request), await auth(request, env, device), env);
     case "/v1/channels/similar": return channelsSimilar(await body(request), await auth(request, env, device), env);

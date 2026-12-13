@@ -229,6 +229,7 @@ async function cron(env) {
     if (fs.calls < limit - 12) out.inactive = await inactiveSweep(env, fs, limit);
     if (fs.calls < limit - 6) out.seen = await seenBackfill(env, fs);
     if (fs.calls < limit - 6) out.pid = await pidBackfill(env, fs, limit);
+    if (fs.calls < limit - 4) out.offUser = await officialUsername(env, fs);
     if (fs.calls < limit - 6) out.videos = await videoSweep(env, fs, limit);
     if (fs.calls < limit - 6) out.files = await fileSweep(env, fs, limit);
     if (fs.calls < limit - 8) out.stories = await storySweep(env, fs, limit);

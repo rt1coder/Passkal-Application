@@ -2963,6 +2963,28 @@ ok(r.status === 200, "...so that phone can start fresh too");
   const reset1 = await mk("AfterReset", "35.6.6.2", { model: "Pixel 7", h: { "X-Dev-W": W1 } });
   ok(reset1.status === 403 && reset1.error === "device_limit", "one per phone: after a reset (new phone id, same DRM id) still refused");
   env.TEST_ACCOUNTS_PER_DEVICE = "2";
+  // The channel's ID line = its owner's profile ID.
+  {
+    const mePid = (await call("/v1/me/get", {}, own.T)).data.pid;
+    const OC = 1977000000077;
+    q = await call("/v1/channels/create", { id: OC, title: "Owner id", username: "zx_ownpid_t", is_public: true }, own.T);
+    ok(q.status === 200 && q.data.channel.owner_pid === mePid && /^2\d{11}$/.test(mePid), "owner ID: a new channel carries its owner's profile ID");
+    q = await call("/v1/channels/owner_id", { id: OC }, u1.T);
+    ok(q.status === 200 && q.data.pid === mePid, "owner ID: anyone who can read the channel sees the owner's profile ID");
+    docs.get(`channels/${OC}`).fields.owner_pid = undefined;
+    delete docs.get(`channels/${OC}`).fields.owner_pid;
+    q = await call("/v1/channels/owner_id", { id: OC }, u1.T);
+    ok(q.status === 200 && q.data.pid === mePid && docs.get(`channels/${OC}`).fields.owner_pid.stringValue === mePid, "owner ID: an older channel gets it the first time (and keeps it)");
+  }
+  // The Passkal channel's @username.
+  await admin("/v1/admin/official/save", { title: "Passkal", about: "" }, { token: AT });
+  kv.delete("off_user");
+  await runCron();
+  q = await call("/v1/channels/mine", {}, u1.T);
+  ok(q.data.channels.some((x) => x.official && x.username === "ThePasskal"), "official channel: its @username is ThePasskal");
+  ok(docs.has("usernames/thepasskal") && docs.get("usernames/thepasskal").fields.owner.integerValue === "999999999999", "official channel: the name is held for it");
+  q = await call("/v1/usernames/check", { name: "ThePasskal", kind: "channel" }, u1.T);
+  ok(q.status === 200 && q.data.free === false, "official channel: nobody else can take the name");
   // Feedback: app (600 characters, one picture, every 3 days) and website (text only, by address + fingerprint).
   q = await call("/v1/feedback/send", { text: "x".repeat(601) }, u1.T);
   ok(q.status === 400, "feedback: 600 characters at most");

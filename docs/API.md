@@ -90,6 +90,7 @@ All app requests are `POST` with a JSON body, signed by the app (request id, dev
 | `/v1/channels/leave` | `channelJoin` |
 | `/v1/channels/members` | `channelMembers` |
 | `/v1/channels/mine` | `channelsMine` |
+| `/v1/channels/owner_id` | `channelOwnerId` |
 | `/v1/channels/photos` | `channelPhotos` |
 | `/v1/channels/pic` | `channelPic` |
 | `/v1/channels/reactions` | `channelReactions` |
