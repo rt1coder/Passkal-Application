@@ -258,5 +258,5 @@ object Tx35 {
     val stickers: String get() = t("stickers", "Stickers")
     val officialRow: String get() = t("officialRow", "Passkal official channel")
     val faq19q: String get() = t("faq19q", "What if a friend says he can hack Passkal or expose its data?")
-    val faq19a: String get() = t("faq19a", "Welcome! We respect security researchers. Passkal runs a Bug Bounty program: we are new, so our rewards are modest, from \$100 up to \$500 for serious reports. Please don't disclose any vulnerability you find publicly; write to Passkalvuln@live.com. We accept any report that proves a threat to the safety of Passkal users' data. Researchers who find a vulnerability are listed on our thanks page. Details and how to report: passkalcom.web.app/PasskalBugs · Thanks list: passkalcom.web.app/Thankspasskal")
+    val faq19a: String get() = t("faq19a", "Welcome! We respect security researchers. Passkal runs a Bug Bounty program: we are new, so our rewards are modest, from \$100 up to \$500 for serious reports. Please don't disclose any vulnerability you find publicly; write to Passkalvuln@outlook.com. We accept any report that proves a threat to the safety of Passkal users' data. Researchers who find a vulnerability are listed on our thanks page. Details and how to report: passkalcom.web.app/PasskalBugs · Thanks list: passkalcom.web.app/Thankspasskal")
 }

@@ -68,11 +68,11 @@ All app texts live in two Python tables (`android/tools/texts.py`, `android/tool
 
 ## Contributing
 
-Suggestions and improvements from other developers are welcome. Open an issue or a pull request, or write to **Passkal_GitHub@live.com** (this address is for GitHub and developers). See `CONTRIBUTING.md`.
+Suggestions and improvements from other developers are welcome. Open an issue or a pull request, or write to **Passkal_GitHub@outlook.com** (this address is for GitHub and developers). See `CONTRIBUTING.md`.
 
 ## Security and Bug Bounty
 
-Found a vulnerability? Please don't disclose it publicly. Report it to **Passkalvuln@live.com**. Rewards range from $100 to $500 for serious reports. Details: https://passkalcom.web.app/PasskalBugs. Researchers who report valid issues are listed at https://passkalcom.web.app/Thankspasskal and featured in the Passkal channel @Thankspasskal. See `SECURITY.md`.
+Found a vulnerability? Please don't disclose it publicly. Report it to **Passkalvuln@outlook.com**. Rewards range from $100 to $500 for serious reports. Details: https://passkalcom.web.app/PasskalBugs. Researchers who report valid issues are listed at https://passkalcom.web.app/Thankspasskal and featured in the Passkal channel @Thankspasskal. See `SECURITY.md`.
 
 ## Links
 

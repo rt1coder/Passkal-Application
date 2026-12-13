@@ -5,7 +5,7 @@ We respect security researchers and value their work protecting Passkal users.
 ## Reporting a vulnerability
 
 - **Do not disclose** a vulnerability publicly (issues, social media, anywhere) before it is fixed.
-- Send your report to **Passkalvuln@live.com** with a clear description, its impact, and the steps to reproduce it (screenshots or a video help).
+- Send your report to **Passkalvuln@outlook.com** with a clear description, its impact, and the steps to reproduce it (screenshots or a video help).
 - Use only your own accounts. Don't access, change or delete other users' data, don't disrupt the service, and don't use social engineering.
 
 ## Rewards

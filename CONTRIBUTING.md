@@ -6,7 +6,7 @@ Thank you for your interest in Passkal. We welcome suggestions and contributions
 
 - **Ideas and bugs:** open an issue describing what you found or what you would like to see.
 - **Code:** fork the repository, make a focused change, and open a pull request explaining what it does and why.
-- **E-mail:** for development proposals you can also write to **Passkal_GitHub@live.com** (this address is for GitHub and developers).
+- **E-mail:** for development proposals you can also write to **Passkal_GitHub@outlook.com** (this address is for GitHub and developers).
 
 ## Ground rules
 
