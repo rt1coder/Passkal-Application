@@ -81,10 +81,6 @@ Found a vulnerability? Please don't disclose it publicly. Report it to **Passkal
 - GitHub: https://github.com/rt1coder/Passkal-Application
 - X (Twitter): https://x.com/PasskalAppk
 
-## Thanks
-
-A personal note from the developer to Anthropic and Claude is in `THANKS.md`.
-
 ## Licence
 
 Passkal is released under the Passkal Attribution Licence (see `LICENSE`). You may use, change and build on this code, including in your own projects, as long as you credit Passkal: keep the notice in your project's assets/credits (for example an `assets/` credits file or an About screen) and link to the official website and this GitHub repository. Third-party components keep their own licences (see `docs/THIRD_PARTY.md`).
