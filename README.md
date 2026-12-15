@@ -73,7 +73,7 @@ Suggestions and improvements from other developers are welcome. Open an issue or
 ## Security and Bug Bounty
 
 Found a vulnerability? Please don't disclose it publicly. Report it to **Passkalvuln@outlook.com**. Rewards range from $100 to $500 for serious reports. Details: https://passkalcom.web.app/PasskalBugs. Researchers who report valid issues are listed at https://passkalcom.web.app/Thankspasskal and featured in the Passkal channel @Thankspasskal. See `SECURITY.md`.
-
+The project is under development and we welcome any bug reports, but we are not offering rewards at this time. 
 ## Links
 
 - Website: https://passkalcom.web.app
