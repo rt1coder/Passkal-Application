@@ -87,4 +87,4 @@ Passkal is released under the Passkal Attribution Licence (see `LICENSE`). You m
 
 
 
-Developer Essam Mohamed instagram: instagram.com/Essam_Root
+Developer Essam Mohamed instagram: https://instagram.com/Essam_Root
