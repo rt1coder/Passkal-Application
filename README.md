@@ -84,3 +84,7 @@ The project is under development and we welcome any bug reports, but we are not 
 ## Licence
 
 Passkal is released under the Passkal Attribution Licence (see `LICENSE`). You may use, change and build on this code, including in your own projects, as long as you credit Passkal: keep the notice in your project's assets/credits (for example an `assets/` credits file or an About screen) and link to the official website and this GitHub repository. Third-party components keep their own licences (see `docs/THIRD_PARTY.md`).
+
+
+
+Developer Essam Mohamed instagram: instagram.com/Essam_Root
