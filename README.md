@@ -99,7 +99,10 @@ Telegram Android design principles and dimensions adapted in the channel
 messaging UI. No Telegram code, assets, or branding are included; the
 Passkal name and duck logo are trademarks not covered by the GPL.
 
-Source snapshot note (2026-12-25): this repository is being refreshed to
-the current app source. Binary assets (fonts, images, packed data) from
-the previous snapshot remain in place; the current text source sync may
-lag the development branch until the refresh completes.
+Source snapshot note (2026-12-25): the text source under `android/` was
+synced from the development branch (268 text files, including root Gradle
+files). Binary assets (152 WebP stickers, 11 PNG, 10 TTF fonts, and
+`pk.bin` packed data) could not be transferred through the text push path,
+so the copies from the previous snapshot remain in place and may lag the
+development branch. `app/packed/cfg/push.json` (push configuration) is
+intentionally not published.
