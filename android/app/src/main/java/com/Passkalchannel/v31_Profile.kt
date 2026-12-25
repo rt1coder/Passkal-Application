@@ -48,6 +48,8 @@ object ProfileMore {
         p(ctx).edit().putBoolean("verified", me.optBoolean("verified")).putString("es", me.optString("es")).apply()
         setPhotos(ctx, Cloud.keysOf(me.optJSONArray("photos")))
         setChannel(ctx, me.optJSONObject("channel"))
+        // v46: your date of birth and who sees it (servers before v46 send nothing: kept as it is).
+        if (me.has("birthday")) Birthday46.fromServer(ctx, me.optJSONObject("birthday"))
     }
 
     fun savePhotos(ctx: Context, keys: List<String>, done: (String?) -> Unit) {
@@ -73,7 +75,7 @@ object ProfileParts {
     /** The bio as a card row (like Telegram's "Bio"). */
     fun bioCard(a: V3Activity, s: Mg, bio: String): View {
         val c = a.card(s)
-        c.addView(a.infoRow(s, bio, Tx6.profBio, R.drawable.ic_notes, s.tertiary) { a.copyNote(bio) })
+        c.addView(a.infoRow(s, bio, Tx6.profBio, R.drawable.ic_notes, s.tertiary, links = true) { a.copyNote(bio) })
         return c
     }
 
@@ -98,7 +100,8 @@ object ProfileParts {
         val t = a.column()
         val nameRow = a.row().apply { gravity = Gravity.CENTER_VERTICAL }
         nameRow.addView(a.text(title, Ty.titleSmall, s.onSurface, 1))
-        if (o.optBoolean("verified")) nameRow.addView(a.icon(R.drawable.ic_check, s.accent, 16), LinearLayout.LayoutParams(a.dp(16), a.dp(16)).apply { marginStart = a.dp(4) })
+        // v47: a verified channel's link shows Passkal's own gold badge (as next to its name everywhere), not a blue check.
+        if (o.optBoolean("verified")) nameRow.addView(OfficialBadge(a), LinearLayout.LayoutParams(a.dp(16), a.dp(16)).apply { marginStart = a.dp(4) })
         t.addView(nameRow)
         t.addView(a.text(subs(o.optInt("subscribers")) + "  ·  @" + o.optString("username"), Ty.bodySmall, s.onSurfaceVariant, 1))
         row.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = a.dp(14); marginEnd = a.dp(8) })
@@ -170,11 +173,12 @@ class UserCardSheet(
             val d = r.data
             if (a.isFinishing || !r.ok || d == null) return@call
             val keys = (listOf(d.optString("photo")) + Cloud.keysOf(d.optJSONArray("photos"))).filter { it.isNotEmpty() }
-            draw(keys, d.optString("name").ifEmpty { name }, d.optString("pid").ifEmpty { pid }, d.optString("bio"), d.optJSONObject("channel"), d.optBoolean("verified"))
+            draw(keys, d.optString("name").ifEmpty { name }, d.optString("pid").ifEmpty { pid }, d.optString("bio"), d.optJSONObject("channel"), d.optBoolean("verified"),
+                Bday46.from(d.optJSONObject("birthday")))
         }
     }
 
-    private fun draw(keys: List<String>, name: String, pid: String, bio: String, channel: JSONObject?, verified: Boolean = false) {
+    private fun draw(keys: List<String>, name: String, pid: String, bio: String, channel: JSONObject?, verified: Boolean = false, birthday: Bday46? = null) {
         body.removeAllViews()
         val inner = a.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
@@ -202,6 +206,11 @@ class UserCardSheet(
         if (verified) inner.addView(VerifyInfo.line(a, s, account = true), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = a.dp(4) })
         if (pid.isNotEmpty()) inner.addView(ProfileParts.idRow(a, s, pid), LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = a.dp(8) })
         if (bio.isNotBlank()) inner.addView(ProfileParts.bioCard(a, s, bio), LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(16) })
+        // v46: the date of birth, only when the server let it through (its owner's privacy setting).
+        if (birthday != null) {
+            inner.addView(BirthdayUi46.card(a, s, birthday, self, "u:" + uid.ifEmpty { pid }, { content }, null),
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = a.dp(if (bio.isNotBlank()) 12 else 16) })
+        }
         if (channel != null && channel.optString("username").isNotEmpty()) {
             inner.addView(a.sectionHeader(Tx6.profChannel, s), LinearLayout.LayoutParams(MATCH, WRAP))
             inner.addView(ProfileParts.channelCard(a, s, channel), LinearLayout.LayoutParams(MATCH, WRAP))

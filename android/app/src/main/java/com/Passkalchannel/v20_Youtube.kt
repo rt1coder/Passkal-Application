@@ -243,6 +243,7 @@ object YtRoom {
     private var lastSent = JSONObject()
     private var curId = ""
     private var curTitle = ""
+    val titleNow: String get() = curTitle
     private var state = -1
     private var userSeeking = false
     private var volume = 100
@@ -286,13 +287,16 @@ object YtRoom {
     fun onState(a: V3Activity, parent: FrameLayout?, m: JSONObject?) {
         // v35: the video's message can arrive before the phone knows it is the room's host (or after the host role
         // moved): a card built for the other role is rebuilt, so the owner always gets the controls bar.
-        if (card != null && !expanded && parent != null && m != null && m.optBoolean("on") && host != RoomEngine.isHost) {
+        val can = RoomEngine.ytControls
+        if (expanded && host && !can) collapse()
+        if (card != null && host && !can && !expanded && (m == null || !m.optBoolean("on"))) destroy()
+        if (card != null && !expanded && parent != null && m != null && m.optBoolean("on") && host != can) {
             val keepAct = a
             destroy()
             act = keepAct
             place = parent
         }
-        if (RoomEngine.isHost) {
+        if (can) {
             if (m != null && m.optBoolean("on") && card == null && !expanded && parent != null && idRe.matches(m.optString("v"))) {
                 act = a
                 place = parent
@@ -444,10 +448,10 @@ object YtRoom {
             bar.addView(skipBtn(a, true))
         }
         bar.addView(btn(a, Icons20.VOLUME, Tx6.ytTitle) { toggleVolume() })
-        val mb = btn(a, if (a.rtl3) Icons20.CHEVRON_LEFT else Icons20.CHEVRON_RIGHT, Tx6.ytTitle) { minimize(true) }
+        val mb = btn(a, Icons20.CLOSE, Tx48.ytHide) { minimize(true) }
         minBtn = mb
         bar.addView(mb)
-        if (asHost) bar.addView(btn(a, Icons20.CLOSE, Tx6.ytStop) { stop() })
+        if (asHost) bar.addView(btn(a, Icons20.STOP, Tx6.ytStop) { stop() })
         col.addView(bar, lp(MATCH, a.dp(42)))
         barRow = bar
         parts.add(bar)
@@ -876,6 +880,12 @@ object YtRoom {
         try { if (am?.getStreamVolume(AudioManager.STREAM_MUSIC) == setMusic) am.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusic, 0) } catch (e: Throwable) {}
         savedMusic = -1
         setMusic = -1
+    }
+
+    /** Called after every screen change: if the video should be playing, it plays on (twice, the second a moment later). */
+    fun nudge() {
+        main.post { keepPlaying() }
+        main.postDelayed({ keepPlaying() }, 700)
     }
 
     /** After moving between screens: if the video should be playing, it plays on. */
@@ -1501,7 +1511,17 @@ object YtHost {
     /** The screen in front isn't the room's channel: the video plays on there, hidden. */
     private var ghost = false
 
-    fun ghostNow(): Boolean = !inRoom() && ghost
+    fun ghostNow(): Boolean = !inRoom() && ghost && !forced
+
+    /** The user asked (round call button) to see the video on the screen in front, away from the channel. */
+    private var forced = false
+    val forcedShow: Boolean get() = forced
+
+    fun forceShow(a: V3Activity, on: Boolean) {
+        forced = on
+        onScreen(a, false)
+        YtRoom.nudge()
+    }
 
     private var sheetOwner: java.lang.ref.WeakReference<V3Activity>? = null
 
@@ -1520,6 +1540,7 @@ object YtHost {
         if (!RoomEngine.active && act == null) return
         act = java.lang.ref.WeakReference(a)
         screen = java.lang.ref.WeakReference(YtRoom.decor(a) ?: return)
+        if (show) forced = false
         ghost = !show
         if (!inRoom()) place()?.let { YtRoom.attach(a, it, null) }
         refresh()
@@ -1551,6 +1572,7 @@ object YtHost {
     fun refresh() {
         val a = act?.get() ?: return
         if (!RoomEngine.active) {
+            forced = false
             YtRoom.destroy()
             act = null
             return

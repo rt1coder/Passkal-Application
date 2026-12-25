@@ -135,22 +135,6 @@ class LinksSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a
         val inner = a.column()
 
         val top = a.card(s)
-        val ar = a.row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(a.dp(16), a.dp(12), a.dp(12), a.dp(12))
-            isClickable = true
-            background = rippleRect(s.onSurface)
-            setOnClickListener { setApprove(!approveSw.checked) }
-        }
-        ar.addView(bubble(LinkIcons.PERSON_ADD, s.primary))
-        val at = a.column()
-        at.addView(a.text(Tx6.approveRow, Ty.bodyLarge, s.onSurface, 1))
-        at.addView(a.text(Tx6.approveSub, Ty.bodySmall, s.onSurfaceVariant, 2))
-        ar.addView(at, lp(0, WRAP, 1f).apply { marginStart = a.dp(14); marginEnd = a.dp(8) })
-        approveSw.onChange = { on -> setApprove(on) }
-        ar.addView(approveSw)
-        top.addView(ar)
-        top.addView(a.cardDivider(s))
         val rr = a.row().apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12))
@@ -172,7 +156,7 @@ class LinksSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a
             gravity = Gravity.CENTER
             background = rippleRound(s.onPrimary, a.dpf(24f), s.primary)
             isClickable = true
-            setOnClickListener { LinkCreateSheet(a, ch) { o -> added(o) }.show() }
+            setOnClickListener { LinkCreateSheet(a, ch) { p, m -> create(p, m) }.show() }
             minimumHeight = a.dp(48)
         }
         newBtn.addView(SvgIcon(a, LinkIcons.LINK, s.onPrimary), lp(a.dp(20), a.dp(20)))
@@ -226,6 +210,29 @@ class LinksSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a
             for (i in 0 until (arr?.length() ?: 0)) arr!!.optJSONObject(i)?.let { list.addView(row(it), lp(MATCH, WRAP)) }
             status.text = Tx6.linkNone
             status.visibility = if ((arr?.length() ?: 0) <= 1) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun create(p: Int, m: Int) {
+        status.visibility = View.GONE
+        val ph = Skeleton.row(a, s)
+        val at = if (list.childCount > 0 && (list.getChildAt(0).tag as? String) == "main") 1 else 0
+        list.addView(ph, at, lp(MATCH, WRAP))
+        Api.call(a, "POST", "/v1/links/create", JSONObject().put("channel", ch.id).put("max", p).put("minutes", m)) { r ->
+            list.removeView(ph)
+            val l = r.data?.optJSONObject("link")
+            if (!r.ok || l == null) return@call a.errorNote(if (r.error == "link_limit") Tx6.linkLimit else Cloud.message(r.error ?: "network"))
+            added(l)
+        }
+    }
+
+    private fun clearDead(code: String, holder: View) {
+        holder.animate().alpha(0f).setDuration(160).withEndAction { list.removeView(holder) }.start()
+        Api.call(a, "POST", "/v1/links/clear", JSONObject().put("channel", ch.id).put("code", code)) { r ->
+            if (!r.ok) {
+                a.errorNote(Cloud.message(r.error ?: "network"))
+                load()
+            }
         }
     }
 
@@ -288,7 +295,16 @@ class LinksSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a
                 MgMenu.show(more, s, acts)
             }
         }
-        box.addView(more, lp(a.dp(44), a.dp(44)))
+        if (dead && !main) {
+            val trash = FrameLayout(a).apply {
+                background = ripple(s.onSurface, null, oval(Color.WHITE))
+                isClickable = true
+                contentDescription = Tx61.linkDelete
+                addView(SvgIcon(a, Icons35.DELETE, s.onSurfaceVariant), flp(a.dp(22), a.dp(22), Gravity.CENTER))
+                setOnClickListener { clearDead(code, box.parent as View) }
+            }
+            box.addView(trash, lp(a.dp(44), a.dp(44)))
+        } else box.addView(more, lp(a.dp(44), a.dp(44)))
         box.isClickable = true
         box.setOnClickListener { if (!o.optBoolean("dead")) a.copyNote(link, Tx3.linkCopied) else LinkJoinsSheet(a, ch, code).show() }
         val holder = FrameLayout(a).apply { setPadding(0, a.dp(4), 0, a.dp(4)) }
@@ -315,19 +331,21 @@ class LinksSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a
 
     private fun disable(code: String, badge: LinkBadge, done: (JSONObject) -> Unit) {
         Confirm35.show(a, s, Tx6.linkDisable, Tx6.linkDisableBody, Tx6.linkDisable, Txt.close) {
+                badge.setDead(true)
+                badge.burst()
+                done(JSONObject().put("dead", true).put("off", true))
                 Api.call(a, "POST", "/v1/links/revoke", JSONObject().put("channel", ch.id).put("code", code)) { r ->
-                    val l = r.data?.optJSONObject("link")
-                    if (!r.ok || l == null) return@call a.errorNote(Cloud.message(r.error ?: "network"))
-                    badge.setDead(true)
-                    badge.burst()
-                    done(l)
+                    if (!r.ok) {
+                        a.errorNote(Cloud.message(r.error ?: "network"))
+                        load()
+                    }
                 }
             }
     }
 }
 
 /** A new temporary link: three quick choices + "custom" for people, and for time. */
-class LinkCreateSheet(private val a: V3Activity, private val ch: Channel, private val done: (JSONObject) -> Unit) : MgSheet(a) {
+class LinkCreateSheet(private val a: V3Activity, private val ch: Channel, private val start: (Int, Int) -> Unit) : MgSheet(a) {
     private var people = 1
     private var minutes = 10
     private val peopleChips = ArrayList<Pair<Int, TextView>>()
@@ -412,14 +430,8 @@ class LinkCreateSheet(private val a: V3Activity, private val ch: Channel, privat
         val m = if (minutes < 0) timeField.text.toString().toIntOrNull() ?: 0 else minutes
         if (p !in 1..100000) return a.errorNote(Tx6.linkPeopleHint)
         if (m !in 1..5000) return a.errorNote(Tx6.linkMinHint)
-        go.isEnabled = false
-        Api.call(a, "POST", "/v1/links/create", JSONObject().put("channel", ch.id).put("max", p).put("minutes", m)) { r ->
-            go.isEnabled = true
-            val l = r.data?.optJSONObject("link")
-            if (!r.ok || l == null) return@call a.errorNote(if (r.error == "link_limit") Tx6.linkLimit else Cloud.message(r.error ?: "network"))
-            close()
-            done(l)
-        }
+        close()
+        start(p, m)
     }
 }
 
@@ -553,27 +565,40 @@ class RequestsSheet(private val a: V3Activity, private val ch: Channel, private 
     }
 
     private fun decide(uid: String, act: String, name: String, box: View) {
-        box.alpha = 0.5f
+        if (box.tag == "busy") return
+        box.tag = "busy"
+        val holder = box.parent as? View ?: return
+        if (act == "accept") {
+            ch.subscribers += 1
+            ch.version++
+            a.note(String.format(Locale.US, Tx6.reqAccepted, name))
+        } else a.note(Tx6.reqRefused)
+        holder.animate().alpha(0f).translationX(if (act == "accept") a.dpf(40f) else -a.dpf(40f)).setDuration(180).withEndAction {
+            list.removeView(holder)
+            count = (count - 1).coerceAtLeast(0)
+            drawEmpty()
+        }.start()
+        val send = {
         Api.call(a, "POST", "/v1/requests/decide", JSONObject().put("channel", ch.id).put("uid", uid).put("act", act)) { r ->
-            if (!r.ok) {
-                box.alpha = 1f
-                return@call a.errorNote(Cloud.message(r.error ?: "network"))
+            if (r.ok) {
+                if (act == "accept") {
+                    ch.subscribers = r.data?.optInt("subscribers", ch.subscribers) ?: ch.subscribers
+                    Demo.save(a)
+                }
+                return@call
             }
-            if (act == "accept") {
-                ch.subscribers = r.data?.optInt("subscribers", ch.subscribers + 1) ?: (ch.subscribers + 1)
-                ch.version++
-                Demo.save(a)
-                a.note(String.format(Locale.US, Tx6.reqAccepted, name))
-            } else {
-                a.note(Tx6.reqRefused)
-            }
-            val holder = box.parent as? View ?: return@call
-            holder.animate().alpha(0f).translationX(if (act == "accept") a.dpf(40f) else -a.dpf(40f)).setDuration(200).withEndAction {
-                list.removeView(holder)
-                count = (count - 1).coerceAtLeast(0)
-                drawEmpty()
-            }.start()
+            if (act == "accept") ch.subscribers = (ch.subscribers - 1).coerceAtLeast(0)
+            a.errorNote(Cloud.message(r.error ?: "network"))
         }
+        }
+        if (act == "accept" && ch.e2ee) {
+            E2ee.add(a, ch, uid) { err ->
+                if (err == null) send() else {
+                    ch.subscribers = (ch.subscribers - 1).coerceAtLeast(0)
+                    a.errorNote(if (err == "no_key") Tx63.e2eeNoKey else Tx63.e2eeFail)
+                }
+            }
+        } else send()
     }
 }
 
@@ -616,9 +641,8 @@ class HashtagSheet(private val a: V3Activity, tag: String) : MgSheet(a, 0.85f) {
                     }
                 }
             }
-            draw(true)
-            // The channels' pictures (downloaded once, then kept), and their posts warmed before opening.
             SearchCache.attachPhotos(a, founds) { if (!a.isFinishing) draw(false) }
+            draw(true)
             Prefetch.results(a, founds)
             status.text = if (arr.length() == 0) Tx6.tagEmpty else ""
         }
@@ -745,19 +769,39 @@ class SpinClock(ctx: Context, private val color: Int) : View(ctx) {
  * a small sheet with only the channel's picture and name and "Ask to join". After asking (or if
  * they already asked), a spinning clock: waiting for the owner.
  */
-class PrivateJoinSheet(private val a: V3Activity, private val ch: Channel, asked: Boolean) : MgSheet(a) {
+class PrivateJoinSheet(private val a: V3Activity, ch0: Channel?, asked: Boolean, private val part: String = "", private val other: ((Channel?) -> Unit)? = null) : MgSheet(a) {
+    private lateinit var ch: Channel
     private val box = a.column().apply {
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(a.dp(24), a.dp(8), a.dp(24), a.dp(28))
     }
 
     init {
+        content.addView(box, flp(MATCH, WRAP))
+        if (ch0 != null) fill(ch0, asked) else {
+            box.addView(Skeleton.circle(a, s, a.dp(96)), lp(a.dp(96), a.dp(96)))
+            box.addView(Skeleton.bar(a, s, a.dp(160), a.dp(20)), lp(a.dp(160), a.dp(20)).apply { topMargin = a.dp(14) })
+            box.addView(Skeleton.bar(a, s, a.dp(100), a.dp(14)), lp(a.dp(100), a.dp(14)).apply { topMargin = a.dp(8) })
+            box.addView(Skeleton.bar(a, s, a.dp(280), a.dp(52), a.dpf(26f)), lp(MATCH, a.dp(52)).apply { topMargin = a.dp(22) })
+            Cloud.openInvite(a, PublicLink.HOST + "/" + part) { found, err ->
+                if (a.isFinishing) return@openInvite
+                when {
+                    err == "channel_banned" -> { close(); BannedSheet(a, ChBan.lastTitle).show() }
+                    found != null && !Cloud.inviteMember && Cloud.inviteApprove && Demo.channels.none { it.id == found.id && (it.owned || !it.preview) } -> fill(found, Cloud.inviteAsked)
+                    else -> { close(); other?.invoke(found) }
+                }
+            }
+        }
+    }
+
+    private fun fill(c: Channel, asked: Boolean) {
+        ch = c
+        box.removeAllViews()
         val face = AvatarView(a, ch.title.ifEmpty { "?" }, 96)
         if (ch.photoKey.isNotEmpty()) RoomPics.into(a, ch.photoKey, face)
         box.addView(face, lp(a.dp(96), a.dp(96)))
         box.addView(a.text(ch.title, Ty.titleLarge, s.onSurface, 2).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP).apply { topMargin = a.dp(14) })
         box.addView(a.text(Tx6.pjPrivate, Ty.bodyMedium, s.onSurfaceVariant, 1).apply { gravity = Gravity.CENTER }, lp(WRAP, WRAP).apply { topMargin = a.dp(2) })
-        content.addView(box, flp(MATCH, WRAP))
         if (asked) waiting(true) else askButton()
     }
 
@@ -768,6 +812,7 @@ class PrivateJoinSheet(private val a: V3Activity, private val ch: Channel, asked
         b = a.filledButton(Tx6.pjAsk, s, 52) {
             b.isEnabled = false
             b.alpha = 0.6f
+            E2ee.topUp(a)
             Api.call(a, "POST", "/v1/channels/join", JSONObject().put("id", ch.id).put("invite", ch.inviteLink)) { r ->
                 if (a.isFinishing) return@call
                 when {

@@ -394,7 +394,7 @@ class V2ChannelRow(
         val middle = ctx.column()
         val title = ctx.text(ch.title, if (loud) Ty.titleMediumEmph else Ty.titleMedium, s.onSurface, 1)
         val marks = ArrayList<View>()
-        if (ch.verified) marks.add(ctx.icon(R.drawable.ic_check, s.primary, 16).apply { translationY = -ctx.dpf(3f) })
+        if (ch.verified) marks.add(OfficialBadge(ctx).apply { layoutParams = LinearLayout.LayoutParams(ctx.dp(16), ctx.dp(16)); translationY = -ctx.dpf(3f) })
         if (ch.muted) marks.add(ctx.icon(R.drawable.ic_notifications_off, s.onSurfaceVariant, 16).apply { translationY = -ctx.dpf(3f) })
         middle.addView(TitleRow(ctx, title, marks, ctx.dp(4)).apply { minimumHeight = ctx.dp(24) }, LayoutParams(MATCH, WRAP))
 

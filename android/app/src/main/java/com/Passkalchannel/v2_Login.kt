@@ -548,6 +548,7 @@ class V2KeyCard(ctx: Context, private val s: Mg, onTap: () -> Unit) : LinearLayo
 
         keyText.style(MgType(16f, 26f, 500, 0f), s.onSurface)
         keyText.typeface = Typeface.MONOSPACE
+        keyText.setLineSpacing(0f, 1.18f)
         keyText.gravity = Gravity.CENTER
         keyText.layoutDirection = View.LAYOUT_DIRECTION_LTR
         keyText.textDirection = View.TEXT_DIRECTION_LTR

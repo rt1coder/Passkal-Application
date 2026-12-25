@@ -157,7 +157,7 @@ object PasskalFolder {
     fun setOn(ctx: android.content.Context, v: Boolean) = p(ctx).edit().putBoolean("on", v).apply()
 
     fun maybe(ctx: android.content.Context, ch: Channel, id: String, file: File, video: Boolean) {
-        if (android.os.Build.VERSION.SDK_INT < 29 || !ch.isPublic || !on(ctx) || !file.exists()) return
+        if (android.os.Build.VERSION.SDK_INT < 29 || ch.protect || !on(ctx) || !file.exists()) return
         val app = ctx.applicationContext
         val pr = p(app)
         if (pr.getBoolean("s_$id", false)) return

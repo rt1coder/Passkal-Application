@@ -27,7 +27,7 @@ import android.widget.TextView
 import org.json.JSONObject
 
 object Web33 {
-    const val ADS_PAGE = "https://passkalcom.web.app/passkalads"
+    const val ADS_PAGE = "https://passkal.cc.cd/passkalads"
 
     /** Inside the app, in the page viewer (https only). */
     fun open(ctx: Context, url: String) {
@@ -253,7 +253,7 @@ object VerifyInfo {
             isClickable = true
             setOnClickListener { sheet(a, account) }
         }
-        row.addView(a.text(Tx6.verifiedBy, Ty.labelLarge, 0xFFF5B301.toInt(), 1))
+        row.addView(a.text(Tx6.verifiedBy, Ty.labelLarge, s.onSurface, 1))
         row.addView(SvgIcon(a, INFO, s.onSurfaceVariant), LinearLayout.LayoutParams(a.dp(16), a.dp(16)).apply { marginStart = a.dp(6) })
         return row
     }
@@ -326,95 +326,21 @@ object Interests {
 
     fun label(ctx: Context, k: String): String = list.firstOrNull { it.first == k }?.let { if (Lang.isArabic(ctx)) it.second else it.third }.orEmpty()
 
-    /** v35: asked once, right after the channel is made (the new channel's id; 0 = nothing to ask). */
-    var askFor = 0L
+    /** v47: a channel has 1 to 3 interests. */
+    const val MAX = 3
+
+    /** v47: the interests the server sent ("interests", or the one "interest" from before), only known keys. */
+    fun fromJson(o: JSONObject): List<String> {
+        val a = o.optJSONArray("interests")
+        val many = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }
+            .filter { k -> list.any { it.first == k } }.distinct().take(MAX)
+        if (many.isNotEmpty()) return many
+        val one = o.optString("interest")
+        return if (one.isNotEmpty()) listOf(one) else emptyList()
+    }
 
     /** Needed now: your own channel on the server without an interest yet. */
-    fun missing(ch: Channel): Boolean = ch.owned && ch.cloud && Backend.REMOTE && !ch.official && ch.removed.isEmpty() && ch.interest.isEmpty()
+    fun missing(ch: Channel): Boolean = ch.owned && ch.cloud && Backend.REMOTE && !ch.official && ch.removed.isEmpty() &&
+        ch.interest.isEmpty() && ch.interests.isEmpty()
 }
 
-/**
- * "What is your channel about?": one choice, ✓ on top once chosen. When [required] it can't be closed
- * without choosing (a new channel, or one of yours without an interest).
- */
-class InterestSheet(private val a: V3Activity, private val ch: Channel, private val required: Boolean, private val done: () -> Unit) : MgSheet(a, 0.9f) {
-    private var picked = ch.interest
-    private val rows = HashMap<String, Pair<LinearLayout, RadioView>>()
-    private lateinit var ok: FilledIconButton
-    private var saving = false
-
-    init {
-        if (required) {
-            dialog.setCancelable(false)
-            dialog.setCanceledOnTouchOutside(false)
-        }
-        val col = a.column()
-        val head = a.row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(a.dp(20), 0, a.dp(12), a.dp(4))
-        }
-        val ht = a.column()
-        ht.addView(a.text(Tx6.interestTitle, Ty.titleLarge, s.onSurface, 2))
-        ht.addView(a.text(Tx6.interestSub, Ty.bodySmall, s.onSurfaceVariant, 3))
-        head.addView(ht, LinearLayout.LayoutParams(0, WRAP, 1f))
-        ok = FilledIconButton(a, s, R.drawable.ic_check, Txt.save) { save() }
-        head.addView(ok)
-        col.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
-        val listBox = a.column().apply { setPadding(a.dp(8), a.dp(4), a.dp(8), a.dp(16)) }
-        Interests.list.forEach { (k, ar, en) ->
-            val radio = RadioView(a, s)
-            val row = a.row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12))
-                background = rippleRound(s.onSurface, a.dpf(14f))
-                isClickable = true
-                setOnClickListener { pick(k) }
-            }
-            row.addView(a.text(if (Lang.isArabic(a)) ar else en, Ty.bodyLarge, s.onSurface, 2), LinearLayout.LayoutParams(0, WRAP, 1f))
-            row.addView(radio)
-            rows[k] = Pair(row, radio)
-            listBox.addView(row, LinearLayout.LayoutParams(MATCH, WRAP))
-        }
-        val sc = ScrollView(a).apply { isVerticalScrollBarEnabled = false }
-        sc.addView(listBox)
-        col.addView(sc, LinearLayout.LayoutParams(MATCH, 0, 1f))
-        content.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
-        refresh(false)
-    }
-
-    private fun pick(k: String) {
-        picked = k
-        refresh(true)
-    }
-
-    private fun refresh(animate: Boolean) {
-        rows.forEach { (k, p) -> p.second.setChecked(k == picked, animate) }
-        ok.setActive(picked.isNotEmpty())
-    }
-
-    private fun save() {
-        if (picked.isEmpty() || saving) return
-        if (picked == ch.interest) {
-            close()
-            return done()
-        }
-        saving = true
-        ok.setActive(false)
-        Api.call(a, "POST", "/v1/channels/interest", JSONObject().put("id", ch.id).put("interest", picked)) { r ->
-            saving = false
-            ok.setActive(true)
-            if (a.isFinishing) return@call
-            if (!r.ok) {
-                // Never stuck: after a failed try it can be closed (it's asked again next time).
-                dialog.setCancelable(true)
-                dialog.setCanceledOnTouchOutside(true)
-                return@call a.errorNote(Cloud.message(r.error ?: "network"))
-            }
-            ch.interest = picked
-            Demo.save(a)
-            close()
-            a.note(Tx6.interestSaved)
-            done()
-        }
-    }
-}

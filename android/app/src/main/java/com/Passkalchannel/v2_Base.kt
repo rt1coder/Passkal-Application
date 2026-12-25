@@ -20,12 +20,14 @@ import androidx.appcompat.app.AppCompatActivity
 open class BaseActivity : AppCompatActivity() {
     lateinit var s: Mg
     lateinit var host: FrameLayout
+    fun hostIfReady(): FrameLayout? = if (::host.isInitialized) host else null
     private val pending = HashMap<Int, (Int, Intent?) -> Unit>()
     private var nextCode = 1200
     private var permissionDone: ((Boolean) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Watch.install(this)
+        E2ee.topUp(this)
         UpdateFlow.cleanInstalled(this)
         PkSpanCtx.init(this)
         // Language + right-to-left for Arabic, set on this screen's own resources. The screen size
@@ -49,6 +51,15 @@ open class BaseActivity : AppCompatActivity() {
     /** Text size / font changed in settings since this screen was built: build it again. */
     var textSeen = 0
 
+    /** v38: this screen is the one in front (a screen behind another can't open channels from late taps). */
+    var onTop = false
+        private set
+
+    override fun onPause() {
+        onTop = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
         if (textSeen != TextPrefs.version) {
@@ -57,9 +68,13 @@ open class BaseActivity : AppCompatActivity() {
             return
         }
         LaunchGuard.resumed()
+        onTop = true
+        // v44: "Block screenshots" (settings) applies to every screen.
+        Secure6.apply(this)
         UpdateGate.resumed(this)
         Maintenance.resumed(this)
         LockGate.resumed(this)
+        try { CallStrip.sync(this) } catch (e: Throwable) { Watch.caught(e, "callstrip") }
     }
 
     override fun onStart() {
@@ -227,6 +242,7 @@ object LaunchGuard {
     private val stack = ArrayList<java.lang.ref.WeakReference<android.app.Activity>>()
     private var openingSince = 0L
     private var openingKey = ""
+    private var lastChannel = 0L
 
     fun created(a: android.app.Activity) {
         stack.removeAll { it.get() == null }
@@ -250,6 +266,10 @@ object LaunchGuard {
         val key = intent.component?.className.orEmpty()
         if (openingSince > 0 && now - openingSince < 2500 && key == openingKey) return false
         if (key == V3ChannelActivity::class.java.name) {
+            // v38: only the first tap counts: a second tap that lands while the first channel is opening (or on
+            // the screen behind it) opens nothing.
+            if (from is BaseActivity && !from.onTop && from !is V3ChannelActivity) return false
+            if (now - lastChannel < 1500) return false
             val id = intent.getLongExtra("id", 0L)
             if (id != 0L && !intent.getBooleanExtra("room", false) && !intent.getBooleanExtra("cmtPick", false)) {
                 stack.removeAll { it.get() == null }
@@ -263,6 +283,7 @@ object LaunchGuard {
         }
         openingSince = now
         openingKey = key
+        if (key == V3ChannelActivity::class.java.name) lastChannel = now
         return true
     }
 }

@@ -30,6 +30,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -186,6 +187,10 @@ class ZoomImageView(ctx: Context) : View(ctx) {
     private var side: Bitmap? = null
     private var sideDir = 0
     private val m2 = Matrix()
+    // v46: a flick while zoomed in keeps the picture gliding (px/s), then it slows to a stop at the edges.
+    private var panVx = 0f
+    private var panVy = 0f
+    private var panFling = false
 
     val hasBitmap: Boolean get() = bmp != null
 
@@ -208,9 +213,13 @@ class ZoomImageView(ctx: Context) : View(ctx) {
     private fun limitX(z: Float): Float = bmp?.let { max(0f, (it.width * fit() * z - width) / 2f) } ?: 0f
     private fun limitY(z: Float): Float = bmp?.let { max(0f, (it.height * fit() * z - height) / 2f) } ?: 0f
 
+    /** v46: while you drag the picture down to close it, it shrinks a little (down to 86%). */
+    private fun dragScale(): Float =
+        if (dragY == 0f || height == 0) 1f else 1f - 0.14f * (abs(dragY) / (height * 0.6f)).coerceIn(0f, 1f)
+
     override fun onDraw(canvas: Canvas) {
         val b = bmp ?: return
-        val sc = fit() * zoom
+        val sc = fit() * zoom * dragScale()
         m.reset()
         m.postTranslate(-b.width / 2f, -b.height / 2f)
         m.postScale(sc, sc)
@@ -306,6 +315,7 @@ class ZoomImageView(ctx: Context) : View(ctx) {
             run(180, LinearInterpolator(), { progress(1f - it) }, end)
             return
         }
+        zoom *= dragScale()
         py += dragY
         dragY = 0f
         val f = fit()
@@ -387,7 +397,12 @@ class ZoomImageView(ctx: Context) : View(ctx) {
             if (zoom > 1.05f) {
                 animateTo(1f, 0f, 0f)
             } else {
-                val z = 2.5f
+                // v46: a long or wide picture zooms until it fills the screen the other way (2x-4x);
+                // an ordinary one goes to 2.5x.
+                val b = bmp
+                val fill = if (b != null && width > 0 && height > 0)
+                    max(width.toFloat() / b.width, height.toFloat() / b.height) / fit() else 1f
+                val z = if (fill > 1.6f) fill.coerceIn(2f, 4f) else 2.5f
                 val fx = e.x - width / 2f
                 val fy = e.y - height / 2f
                 val k = z / zoom
@@ -429,11 +444,31 @@ class ZoomImageView(ctx: Context) : View(ctx) {
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (!paging && !dismissing && !scaling && zoom > 1.01f) {
+                panVx = vx
+                panVy = vy
+                panFling = true
+            }
             if (paging && abs(vx) > context.dpf(700f)) flingDir = if (vx < 0f) 1 else -1
             if (dismissing && abs(vy) > context.dpf(900f)) flung = true
             return false
         }
     })
+
+    /** v46: keeps gliding after a flick while zoomed in, slowing down, never past the picture's edges. */
+    private fun glide() {
+        val x0 = px
+        val y0 = py
+        // About a third of a second's worth of travel, eased out.
+        val dx = panVx * 0.32f
+        val dy = panVy * 0.32f
+        val lx = limitX(zoom)
+        val ly = limitY(zoom)
+        run(520, DecelerateInterpolator(2f), { t ->
+            px = (x0 + dx * t).coerceIn(-lx, lx)
+            py = (y0 + dy * t).coerceIn(-ly, ly)
+        })
+    }
 
     private fun settle() {
         if (zoom < 1f) {
@@ -451,6 +486,7 @@ class ZoomImageView(ctx: Context) : View(ctx) {
             anim?.cancel()
             flung = false
             flingDir = 0
+            panFling = false
             parent?.requestDisallowInterceptTouchEvent(true)
         }
         scaler.onTouchEvent(e)
@@ -490,7 +526,12 @@ class ZoomImageView(ctx: Context) : View(ctx) {
                     })
                 }
             } else if (!scaling) {
-                settle()
+                if (panFling && e.actionMasked == MotionEvent.ACTION_UP) {
+                    panFling = false
+                    glide()
+                } else {
+                    settle()
+                }
             }
         }
         return true
@@ -520,6 +561,14 @@ open class PhotoViewer(val act: BaseActivity, var source: PhotoSource, private v
     var onPage: ((Int) -> Unit)? = null
     private val near = HashMap<Int, android.graphics.Bitmap>()
     private var movedAway = false
+    // v46: "3 of 12" over the caption when there are several pictures, and a ring while a big one loads.
+    private val counter = act.text("", Ty.labelLarge, Color.WHITE, 1).apply {
+        gravity = Gravity.CENTER
+        setPadding(act.dp(12), act.dp(4), act.dp(12), act.dp(4))
+        background = rounded(0x33FFFFFF, act.dpf(14f))
+        visibility = View.GONE
+    }
+    private val loading = LoadingIndicator(act, Color.WHITE, 0x66000000)
 
     private fun wirePages() {
         image.neighbour = { dir -> near[index + dir] }
@@ -529,7 +578,23 @@ open class PhotoViewer(val act: BaseActivity, var source: PhotoSource, private v
             from?.visibility = View.VISIBLE
             movedAway = true
             onPage?.invoke(index)
+            showCount(true)
             preload()
+        }
+        showCount(false)
+    }
+
+    private fun showCount(animate: Boolean) {
+        if (pages.size < 2) {
+            counter.visibility = View.GONE
+            return
+        }
+        counter.text = Fmt2.format(Tx46d.ofCount, index + 1, pages.size)
+        counter.visibility = View.VISIBLE
+        if (animate) {
+            counter.scaleX = 0.9f
+            counter.scaleY = 0.9f
+            counter.animate().scaleX(1f).scaleY(1f).setDuration(180).start()
         }
     }
 
@@ -557,7 +622,11 @@ open class PhotoViewer(val act: BaseActivity, var source: PhotoSource, private v
         root.addView(top, flp(MATCH, WRAP, Gravity.TOP))
         bottom.background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0x99000000.toInt(), 0))
         bottom.setPadding(0, act.dp(28), 0, act.dp(12))
+        bottom.addView(counter, LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = act.dp(10) })
         root.addView(bottom, flp(MATCH, WRAP, Gravity.BOTTOM))
+        loading.alpha = 0f
+        loading.visibility = View.GONE
+        root.addView(loading, flp(act.dp(48), act.dp(48), Gravity.CENTER))
         image.onTap = { toggleUi() }
         image.onDrag = { p ->
             backdrop.alpha = 1f - p * 0.9f
@@ -592,9 +661,19 @@ open class PhotoViewer(val act: BaseActivity, var source: PhotoSource, private v
         bottom.alpha = 0f
         val dm = act.resources.displayMetrics
         val req = max(dm.widthPixels, dm.heightPixels)
+        // A big picture can take a moment: the ring comes in only if it isn't there after 180 ms.
+        root.postDelayed({
+            if (!image.hasBitmap && !closing) {
+                loading.visibility = View.VISIBLE
+                loading.fadeTo(1f, 160)
+                backdrop.animate().alpha(0.85f).setDuration(200).start()
+            }
+        }, 180)
         Thread {
             val b = source.load(act, req)
             act.runOnUiThread {
+                loading.animate().cancel()
+                loading.visibility = View.GONE
                 if (b == null) {
                     act.snack(Txt.cantOpenPhoto)
                     try {
@@ -609,7 +688,8 @@ open class PhotoViewer(val act: BaseActivity, var source: PhotoSource, private v
                 image.post {
                     val r = sourceRect()
                     if (r != null) from?.visibility = View.INVISIBLE
-                    image.enterFrom(r, { t -> backdrop.alpha = t }) {}
+                    val a0 = backdrop.alpha
+                    image.enterFrom(r, { t -> backdrop.alpha = max(a0, t) }) {}
                     top.fadeTo(1f, 200, 120)
                     bottom.fadeTo(1f, 200, 120)
                 }

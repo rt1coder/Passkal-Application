@@ -141,7 +141,7 @@ class MaintenanceScreen(private val a: BaseActivity, o: JSONObject) : FrameLayou
     companion object { const val TAG = "passkal_maintenance_screen" }
     private val s = a.s
     private val note = a.text("", Ty.bodyMedium, s.onSurfaceVariant).apply { gravity = Gravity.CENTER }
-    private var site = "https://passkalcom.web.app"
+    private var site = "https://passkal.cc.cd"
 
     init {
         tag = TAG
@@ -169,6 +169,22 @@ class MaintenanceScreen(private val a: BaseActivity, o: JSONObject) : FrameLayou
         }
         col.addView(btn, lp(MATCH, a.dp(56)).apply { topMargin = a.dp(28) })
         addView(col, LayoutParams(MATCH, WRAP, Gravity.CENTER))
+        // v44: the language switch (English <-> العربية), like on the sign-in screen, so the notice can be read.
+        val other = if (Lang.isArabic(a)) "en" else "ar"
+        val langButton = a.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = rippleRound(s.onSurface, a.dpf(20f))
+            setPadding(a.dp(12), 0, a.dp(16), 0)
+            isClickable = true
+            setOnClickListener {
+                Lang.set(a, other)
+                a.recreate()
+            }
+        }
+        langButton.addView(a.icon(R.drawable.ic_language, s.onSurfaceVariant, 20))
+        langButton.addView(a.text(if (other == "ar") Txt.languageArabic else Txt.languageEnglish, Ty.labelLarge, s.onSurfaceVariant, 1),
+            lp(WRAP, WRAP).apply { marginStart = a.dp(8) })
+        addView(langButton, LayoutParams(WRAP, a.dp(40), Gravity.TOP or Gravity.END).apply { topMargin = a.dp(40); marginEnd = a.dp(8) })
         redraw(o)
         alpha = 0f
         animate().alpha(1f).setDuration(260).start()

@@ -213,12 +213,13 @@ object VideoPlan {
         val w = align((cw * k).roundToInt())
         val h = align((ch * k).roundToInt())
         val pixels = w.toLong() * h
-        val want = when {
+        val want0 = when {
             pixels >= 900_000 -> 2_400_000
             pixels >= 400_000 -> 1_500_000
             else -> 900_000
         }
         val abit = if (e.mute) 0 else 96_000
+        val want = if (sec > 120) min(want0, 1_600_000) else want0
         val budget = ((MAX_BYTES * 8) / sec).toInt() - abit
         val vbit = min(want, max(250_000, budget))
         return Out(w, h, vbit, abit)
@@ -771,13 +772,24 @@ class VideoJob(
     var album: String = "",
     /** v34: a round video message (cut square, shown in a circle). */
     var round: Boolean = false,
+    /** v48: why it stopped (it stays on the phone, ready to send again with one tap), or "" while it is going. */
+    var failed: String = "",
+    /** v48: send the words without their formatting (after the server refused the formatting). */
+    var plain: Boolean = false,
+    /** v48: a sent video post that this video replaces (its id), or 0 for a new post. */
+    var replace: Long = 0,
+    /** v48: posted by the server at this time (millis) instead of now; 0 = now. */
+    var sched: Long = 0,
 ) {
+    /** v48: when the sending began (a half-sent video older than a day starts again, as the server forgets it). */
+    var upAt: Long = 0L
+
     fun toJson(): JSONObject = JSONObject().put("k", key).put("c", channel).put("src", src).put("cap", caption).put("ed", edits.toJson())
-        .put("out", out).put("th", thumb).put("id", id).put("parts", parts).put("st", stage).put("sz", size).put("d", durSec).put("w", w).put("h", h).put("al", album).put("rd", round)
+        .put("out", out).put("th", thumb).put("id", id).put("parts", parts).put("st", stage).put("sz", size).put("d", durSec).put("w", w).put("h", h).put("al", album).put("rd", round).put("fl", failed).put("pl", plain).put("rp", replace).put("ua", upAt).put("sc", sched)
 
     companion object {
         fun from(o: JSONObject) = VideoJob(o.optString("k"), o.optLong("c"), o.optString("src"), o.optString("cap"), VideoEdits.from(o.optJSONObject("ed") ?: JSONObject()),
-            o.optString("out"), o.optString("th"), o.optString("id"), o.optJSONArray("parts") ?: JSONArray(), o.optInt("st"), o.optLong("sz"), o.optInt("d"), o.optInt("w"), o.optInt("h"), o.optString("al"), o.optBoolean("rd"))
+            o.optString("out"), o.optString("th"), o.optString("id"), o.optJSONArray("parts") ?: JSONArray(), o.optInt("st"), o.optLong("sz"), o.optInt("d"), o.optInt("w"), o.optInt("h"), o.optString("al"), o.optBoolean("rd"), o.optString("fl"), o.optBoolean("pl"), o.optLong("rp"), o.optLong("sc")).also { it.upAt = o.optLong("ua") }
     }
 }
 
@@ -857,11 +869,32 @@ object VideoQueue {
         if (j.album.isNotEmpty()) { if (MediaTargets.isMine(j.album)) MediaTargets.videoGone(app, j.album) else AlbumQueue.videoGone(app, j.album, key) }
     }
 
+    /** A job that stopped (see [VideoJob.failed]) goes on from where it was; a refused format is sent as plain words. */
+    fun retry(ctx: Context, key: String) {
+        val app = ctx.applicationContext
+        load(app)
+        val j = synchronized(jobs) { jobs.firstOrNull { it.key == key } } ?: return
+        if (j.failed.isEmpty()) return
+        if (j.failed in setOf("bad_link", "bad_format", "bad_text")) j.plain = true
+        j.failed = ""
+        save(app)
+        progress[key] = Pair(0f, Tx6.videoWaiting)
+        emit(key)
+        kick(app)
+    }
+
+    fun busy(): Boolean = running || synchronized(jobs) { jobs.any { it.failed.isEmpty() } }
+
     private fun kick(app: Context) {
         if (running) return
         // One video at a time, in the order they were sent: the next one starts only when this one is done.
-        val next = synchronized(jobs) { jobs.firstOrNull() } ?: return
+        val next = synchronized(jobs) { jobs.firstOrNull { it.failed.isEmpty() } }
+        if (next == null) {
+            V48UploadService.sync(app)
+            return
+        }
         running = true
+        V48UploadService.sync(app)
         pool.execute {
             val r = try { work(app, next) } catch (e: Throwable) { Watch.caught(e, "v20_Video.kt:work"); "network" }
             main.post {
@@ -879,9 +912,19 @@ object VideoQueue {
                         main.postDelayed({ running = false; kick(app) }, 15_000)
                     }
                     else -> {
-                        synchronized(jobs) { jobs.remove(next) }
-                        save(app)
-                        progress.remove(next.key)
+                        // v48: the video stays on the phone (made smaller, or already up), so a tap sends it again:
+                        // nothing is picked, made or uploaded twice. Only a file that can never work is let go.
+                        val here = if (next.stage >= 1) next.out.isNotEmpty() && File(next.out).exists() else File(next.src).exists()
+                        val never = r in setOf("bad_media", "video_too_long", "too_big", "video_process", "banned", "channel_banned", "not_found")
+                        if (here && !never && next.album.isEmpty()) {
+                            next.failed = r
+                            save(app)
+                            progress.remove(next.key)
+                        } else {
+                            synchronized(jobs) { jobs.remove(next) }
+                            save(app)
+                            progress.remove(next.key)
+                        }
                         emit(next.key)
                         onFailed?.invoke(next, r)
                     }
@@ -945,8 +988,17 @@ object VideoQueue {
             Watch.crumb("video: sending")
             j.id = d.optString("id")
             j.parts = JSONArray()
+            j.upAt = System.currentTimeMillis()
             j.stage = 2
             save(app)
+        }
+        if (j.stage == 2 && j.parts.length() > 0 && j.upAt > 0 && System.currentTimeMillis() - j.upAt > 20L * 3600 * 1000) {
+            // The server forgets a half-sent video after a day: start the sending over (the made file is kept).
+            j.parts = JSONArray()
+            j.id = ""
+            j.stage = 1
+            save(app)
+            return "retry"
         }
         if (j.stage == 2) {
             val part = 8L * 1024 * 1024
@@ -955,29 +1007,59 @@ object VideoQueue {
             if (!f.exists()) return "bad_media"
             val done = HashSet<Int>()
             for (i in 0 until j.parts.length()) done.add(j.parts.getJSONObject(i).optInt("n"))
-            for (n in 1..count) {
-                if (j.key in dead) return "cancelled"
-                if (n in done) continue
-                val off = (n - 1) * part
-                val len = min(part, j.size - off).toInt()
-                val bytes = ByteArray(len)
-                RandomAccessFile(f, "r").use { it.seek(off); it.readFully(bytes) }
-                var etag: String? = null
-                var tries = 0
-                while (etag == null && tries < 6) {
-                    etag = Api.uploadPart(app, j.id, n, bytes) { sent ->
-                        val total = (off + sent).toFloat() / j.size
-                        set(j.key, 0.3f + 0.7f * total, String.format(Locale.US, "%.1f / %.1f MB", (off + sent) / 1048576f, j.size / 1048576f))
-                    }
-                    if (etag == null) {
-                        tries++
-                        Thread.sleep(min(30_000L, 2000L * tries * tries))
-                    }
-                }
-                if (etag == null) return "retry"
-                j.parts.put(JSONObject().put("n", n).put("etag", etag))
-                save(app)
+            var doneBytes = 0L
+            for (n in done) doneBytes += min(part, j.size - (n - 1) * part)
+            val sentBy = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+            val failedPart = java.util.concurrent.atomic.AtomicBoolean(false)
+            val gate = java.util.concurrent.Semaphore(3)
+            val workers = java.util.concurrent.Executors.newFixedThreadPool(3)
+            val tasks = ArrayList<java.util.concurrent.Future<*>>()
+            fun shown() {
+                val total = (doneBytes + sentBy.values.sum()).toFloat() / j.size
+                set(j.key, 0.3f + 0.7f * total.coerceIn(0f, 1f), String.format(Locale.US, "%.1f / %.1f MB", (doneBytes + sentBy.values.sum()) / 1048576f, j.size / 1048576f))
             }
+            try {
+                for (n in 1..count) {
+                    if (n in done) continue
+                    tasks.add(workers.submit {
+                        gate.acquire()
+                        try {
+                            if (j.key in dead || failedPart.get()) return@submit
+                            val off = (n - 1) * part
+                            val len = min(part, j.size - off).toInt()
+                            val bytes = ByteArray(len)
+                            RandomAccessFile(f, "r").use { it.seek(off); it.readFully(bytes) }
+                            var etag: String? = null
+                            var tries = 0
+                            while (etag == null && tries < 6 && j.key !in dead && !failedPart.get()) {
+                                etag = Api.uploadPart(app, j.id, n, bytes) { sent ->
+                                    sentBy[n] = sent
+                                    shown()
+                                }
+                                if (etag == null) {
+                                    sentBy[n] = 0L
+                                    tries++
+                                    Thread.sleep(min(30_000L, 2000L * tries * tries))
+                                }
+                            }
+                            if (etag == null) {
+                                failedPart.set(true)
+                            } else {
+                                synchronized(j.parts) { j.parts.put(JSONObject().put("n", n).put("etag", etag)) }
+                                sentBy[n] = len.toLong()
+                                synchronized(j.parts) { save(app) }
+                            }
+                        } finally {
+                            gate.release()
+                        }
+                    })
+                }
+                for (t in tasks) t.get()
+            } finally {
+                workers.shutdownNow()
+            }
+            if (j.key in dead) return "cancelled"
+            if (failedPart.get() || j.parts.length() < count) return "retry"
             val r = Api.callSync(app, "/v1/video/finish", JSONObject().put("id", j.id).put("parts", j.parts))
             if (r.first == null && r.second == "network") return "retry"
             if (r.first == null && r.second != "already_done") return r.second ?: "network"
@@ -996,17 +1078,38 @@ object VideoQueue {
             main.post { if (MediaTargets.isMine(j.album)) MediaTargets.videoReady(app, j.album, j.id, j.thumb) else AlbumQueue.videoReady(app, j.album, j.key, j.id, j.thumb) }
             return null
         }
+        if (j.stage == 3 && j.sched > 0L) {
+            val lock = Object()
+            var res: Pair<Boolean, String?>? = null
+            main.post {
+                val cap = if (j.plain) RichCap.text(j.caption) else j.caption
+                Sched.post(app, j.channel, cap, JSONObject().put("id", j.id).put("thumb", j.thumb), j.sched) { ok, err ->
+                    synchronized(lock) { res = Pair(ok, err); lock.notifyAll() }
+                }
+            }
+            synchronized(lock) { while (res == null) lock.wait(500) }
+            if (res!!.first != true) return if (res!!.second == "network") "retry" else res!!.second
+            File(j.out).delete()
+            synchronized(jobs) { jobs.remove(j) }
+            save(app)
+            progress.remove(j.key)
+            emit(j.key)
+            return null
+        }
         if (j.stage == 3) {
             val ch = Demo.find(j.channel) ?: return "not_found"
             val lock = Object()
             var res: Pair<Post?, String?>? = null
             main.post {
-                Cloud.postVideo(app, ch, j.id, j.thumb, j.caption) { p, err ->
+                val cap = if (j.plain) RichCap.text(j.caption) else j.caption
+                val finish = { p: Post?, err: String? ->
                     synchronized(lock) {
                         res = Pair(p, err)
                         lock.notifyAll()
                     }
                 }
+                // v48: a video sent in place of the one in a sent post (the post keeps its place).
+                Cloud.postVideo(app, ch, j.id, j.thumb, cap, finish)
             }
             synchronized(lock) { while (res == null) lock.wait(500) }
             val p = res!!.first ?: return if (res!!.second == "network") "retry" else res!!.second
@@ -1158,6 +1261,7 @@ class VideoFrame(
     footer: View?,
     private val onLong: () -> Unit,
 ) : FrameLayout(a) {
+    fun showsPost(id: Int) = post.id == id
     private val pic = RoundedImageView(a)
     private val ring = PlayRing(a, s)
     private val chip = a.text("", Ty.labelSmall, Color.WHITE, 1).apply {
@@ -1271,6 +1375,12 @@ class VideoFrame(
 
     private fun sync() {
         if (job != null) {
+            if (job.failed.isNotEmpty()) {
+                ring.state = 2
+                ring.load = 0f
+                chip.text = Tx48.videoFailed
+                return
+            }
             val st = VideoQueue.state(job.key)
             ring.state = 3
             ring.load = st?.first ?: 0f
@@ -1296,8 +1406,10 @@ class VideoFrame(
                     sharp = true
                     val side = maxOf(width, height, a.dp(320))
                     Thread {
-                        val b = PasskalFolder.cover(f, side)
-                        if (b != null) a.runOnUiThread { pic.setBitmap(b) }
+                        try {
+                            val b = PasskalFolder.cover(f, side)
+                            if (b != null) a.runOnUiThread { pic.setBitmap(b) }
+                        } catch (e: Throwable) { Watch.caught(e, "v20_Video.kt:cover") }
                     }.start()
                     PasskalFolder.maybe(a, ch, media.id, f, true)
                     post { check() }
@@ -1321,7 +1433,10 @@ class VideoFrame(
 
     private fun ringTap() {
         InlineVideo.stop()
-        if (job != null) return tap()
+        if (job != null) {
+            if (job.failed.isNotEmpty()) { VideoQueue.retry(a, job.key); return }
+            return tap()
+        }
         val media = m ?: return
         when {
             VideoGet.progress(media.id) != null -> VideoGet.stop(media.id)
@@ -1411,7 +1526,8 @@ object InlineVideo {
         player = null
         owner = null
         tex = null
-        try { p?.stop(); p?.release() } catch (e: Throwable) {}
+        try { p?.clearVideoTextureView(t); p?.stop() } catch (e: Throwable) {}
+        try { p?.release() } catch (e: Throwable) {}
         (t?.parent as? ViewGroup)?.removeView(t)
         f?.liveShown(false)
     }
@@ -1514,7 +1630,7 @@ class VideoPlayerDialog(private val a: V3Activity, private val s: Mg, private va
         window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (!ch.isPublic) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (ch.protect) window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         player.setVideoTextureView(surface)
         player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         player.addListener(object : androidx.media3.common.Player.Listener {
@@ -1629,7 +1745,7 @@ class VideoPlayerDialog(private val a: V3Activity, private val s: Mg, private va
     }
 
     private fun save() {
-        if (!ch.isPublic) return a.errorNote(Tx6.videoSavePrivate)
+        if (ch.protect) return a.errorNote(Tx6.videoSavePrivate)
         a.note(Tx6.videoSaving)
         VideoSaver.save(a, m) { ok -> if (ok) a.note(Tx6.videoSaved) else a.errorNote(Tx6.downloadFailed) }
     }
@@ -1646,11 +1762,30 @@ class SeekLine(ctx: Context, private val s: Mg) : View(ctx) {
     var onDragEnd: (() -> Unit)? = null
     private var drag = false
     private var dragAt = 0f
+    // v46: while a finger holds it, the line thickens and the knob grows with a soft halo (eased, not a jump).
+    private var grow = 0f
+    private var growAnim: android.animation.ValueAnimator? = null
+
+    private fun growTo(v: Float) {
+        growAnim?.cancel()
+        growAnim = android.animation.ValueAnimator.ofFloat(grow, v).apply {
+            duration = 160
+            addUpdateListener { grow = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        growAnim?.cancel()
+        growAnim = null
+        grow = 0f
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(c: Canvas) {
         val y = height / 2f
         val r = context.dpf(2f)
-        p.strokeWidth = r * 2
+        p.strokeWidth = r * 2 * (1f + 0.5f * grow)
         val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
         fun x(f: Float) = if (rtl) width - f * width else f * width
         p.color = 0x44FFFFFF
@@ -1660,17 +1795,22 @@ class SeekLine(ctx: Context, private val s: Mg) : View(ctx) {
         val shown = if (drag) dragAt else progress
         p.color = s.primary
         c.drawLine(x(0f), y, x(shown), y, p)
-        c.drawCircle(x(shown), y, if (drag) r * 4f else r * 3f, p)
+        if (grow > 0f) {
+            p.color = alpha(s.primary, 0.28f * grow)
+            c.drawCircle(x(shown), y, r * (3f + 4f * grow), p)
+            p.color = s.primary
+        }
+        c.drawCircle(x(shown), y, r * (3f + 1.4f * grow), p)
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
         val f = ((if (rtl) width - e.x else e.x) / width).coerceIn(0f, 1f)
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { drag = true; dragAt = f; parent?.requestDisallowInterceptTouchEvent(true); invalidate(); onDrag?.invoke(f) }
+            MotionEvent.ACTION_DOWN -> { drag = true; dragAt = f; parent?.requestDisallowInterceptTouchEvent(true); growTo(1f); invalidate(); onDrag?.invoke(f) }
             MotionEvent.ACTION_MOVE -> { dragAt = f; invalidate(); onDrag?.invoke(f) }
-            MotionEvent.ACTION_UP -> { drag = false; progress = f; onSeek?.invoke(f); onDragEnd?.invoke() }
-            MotionEvent.ACTION_CANCEL -> { drag = false; invalidate(); onDragEnd?.invoke() }
+            MotionEvent.ACTION_UP -> { drag = false; progress = f; growTo(0f); onSeek?.invoke(f); onDragEnd?.invoke() }
+            MotionEvent.ACTION_CANCEL -> { drag = false; growTo(0f); invalidate(); onDragEnd?.invoke() }
         }
         return true
     }

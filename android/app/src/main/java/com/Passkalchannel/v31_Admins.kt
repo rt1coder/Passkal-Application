@@ -268,96 +268,73 @@ object AdmRightsStore {
     var pending: AdmPerson? = null
 }
 
-/** Owner: type the person's account ID → they appear → tap to choose their rights. */
-class AdmFindSheet(private val a: V3Activity, private val ch: Channel, private val onPick: (AdmPerson) -> Unit) : MgSheet(a) {
-    private val field = MgTextField(a, s, Tx6.admFindHint)
-    private val result = a.column()
-    private var asked = ""
+/** Owner: the channel's members come straight into this window (no typing an ID): tap one to choose their rights. */
+class AdmFindSheet(private val a: V3Activity, private val ch: Channel, private val onPick: (AdmPerson) -> Unit) : MgSheet(a, 0.85f) {
+    private val list = a.column()
+    private val status = a.text("", Ty.bodyMedium, s.onSurfaceVariant, 2).apply { gravity = Gravity.CENTER }
+    private var next = 0L
+    private var loading = false
 
     init {
-        val col = a.column().apply { setPadding(a.dp(20), 0, a.dp(20), a.dp(20)) }
-        col.addView(a.text(Tx6.admAdd, Ty.titleLarge, s.onSurface, 1), lp(MATCH, WRAP))
-        col.addView(a.text(Tx6.admFindSub, Ty.bodySmall, s.onSurfaceVariant, 3), lp(MATCH, WRAP).apply { topMargin = a.dp(4); bottomMargin = a.dp(12) })
-        field.input.inputType = InputType.TYPE_CLASS_NUMBER
-        field.input.filters = arrayOf(InputFilter.LengthFilter(16))
-        field.input.textDirection = View.TEXT_DIRECTION_LTR
-        field.setImeDone()
-        field.onDone = { find() }
-        field.onChange = { t -> if (t.trim().length == 12 && t.trim() != asked) find() }
-        col.addView(field, lp(MATCH, WRAP))
-        col.addView(result, lp(MATCH, WRAP).apply { topMargin = a.dp(12) })
-        content.addView(col, flp(MATCH, WRAP))
-        field.post {
-            field.input.requestFocus()
-            (a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field.input, 0)
-        }
+        val col = a.column().apply { setPadding(a.dp(16), 0, a.dp(16), 0) }
+        col.addView(a.text(Tx6.admAdd, Ty.titleLarge, s.onSurface, 1), lp(MATCH, WRAP).apply { bottomMargin = a.dp(8) })
+        val scroll = object : ScrollView(a) {
+            override fun onScrollChanged(l: Int, t: Int, ol: Int, ot: Int) {
+                super.onScrollChanged(l, t, ol, ot)
+                val c = getChildAt(0) ?: return
+                if (next > 0L && !loading && c.bottom - (height + scrollY) < a.dp(200)) load()
+            }
+        }.apply { isVerticalScrollBarEnabled = false }
+        val inner = a.column()
+        inner.addView(list, lp(MATCH, WRAP))
+        inner.addView(status, lp(MATCH, WRAP).apply { topMargin = a.dp(24) })
+        scroll.addView(inner)
+        col.addView(scroll, lp(MATCH, 0, 1f))
+        content.addView(col, flp(MATCH, MATCH))
+        repeat(5) { list.addView(Skeleton.row(a, s).apply { tag = "sk" }, lp(MATCH, WRAP)) }
+        load()
     }
 
-    private fun inlineError(card: View, msg: String) {
-        val old = result.findViewWithTag<View>("err")
-        if (old != null) result.removeView(old)
-        val t = a.text(msg, Ty.bodyMedium, s.error, 3).apply {
-            tag = "err"
-            setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
-            background = rounded(alpha(s.error, 0.1f), a.dpf(14f))
-        }
-        result.addView(t, lp(MATCH, WRAP).apply { topMargin = a.dp(8) })
-        t.alpha = 0f
-        t.animate().alpha(1f).setDuration(160).start()
-        card.animate().translationX(a.dpf(8f)).setDuration(50).withEndAction {
-            card.animate().translationX(-a.dpf(8f)).setDuration(70).withEndAction { card.animate().translationX(0f).setDuration(60).start() }.start()
-        }.start()
-    }
-
-    private fun find() {
-        val pid = field.value.filter { it.isDigit() }
-        if (pid.length < 4 || pid == asked) return
-        asked = pid
-        result.removeAllViews()
-        result.addView(a.text("…", Ty.bodyMedium, s.onSurfaceVariant), lp(MATCH, WRAP))
-        Api.call(a, "POST", "/v1/admins/find", JSONObject().put("channel", ch.id).put("pid", pid)) { r ->
-            if (a.isFinishing || pid != asked) return@call
-            result.removeAllViews()
-            val d = r.data
-            if (!r.ok || d == null) {
-                result.addView(a.text(if (r.code == 404) Tx6.admNotFound else Cloud.message(r.error ?: "network"), Ty.bodyMedium, s.error, 2), lp(MATCH, WRAP))
+    private fun load() {
+        loading = true
+        val body = JSONObject().put("channel", ch.id)
+        if (next > 0L) body.put("after", next)
+        Api.call(a, "POST", "/v1/channels/members", body) { r ->
+            loading = false
+            if (a.isFinishing) return@call
+            for (i in list.childCount - 1 downTo 0) if (list.getChildAt(i).tag == "sk") list.removeViewAt(i)
+            val arr = r.data?.optJSONArray("members")
+            if (!r.ok || arr == null) {
+                status.text = Cloud.message(r.error ?: "network")
                 return@call
             }
-            val p = AdmPerson(d)
-            val card = a.row().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10))
-                background = ripple(s.onSurface, rounded(s.surfaceContainerHigh, a.dpf(16f)), rounded(android.graphics.Color.WHITE, a.dpf(16f)))
-                isClickable = true
-                setOnClickListener {
-                    when {
-                        // v35: the red note shows here, inside this window (not behind it).
-                        p.owner -> inlineError(this, Tx6.admIsOwner)
-                        !p.member -> inlineError(this, Tx6.admNotMember)
-                        else -> {
-                            close()
-                            onPick(p)
-                        }
-                    }
-                }
+            next = r.data?.optLong("next") ?: 0L
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                if (o.optBoolean("owner")) continue
+                list.addView(row(AdmPerson(o.put("member", true))), lp(MATCH, WRAP))
             }
-            val face = AvatarView(a, p.name, 48)
-            if (p.photo.isNotEmpty()) RoomPics.into(a, p.photo, face)
-            card.addView(face, lp(a.dp(48), a.dp(48)))
-            val t = a.column()
-            t.addView(a.text(p.name, Ty.titleMedium, s.onSurface, 1))
-            t.addView(a.text("ID ${p.pid}", Ty.bodySmall, s.onSurfaceVariant, 1).apply { textDirection = View.TEXT_DIRECTION_LTR })
-            val state = when {
-                p.owner -> Tx6.admIsOwner
-                !p.member -> Tx6.admNotMember
-                p.perms != null -> Tx6.admAlready
-                else -> Tx6.admTapToAdd
-            }
-            t.addView(a.text(state, Ty.labelMedium, if (!p.member && !p.owner) s.error else s.primary, 2))
-            card.addView(t, lp(0, WRAP, 1f).apply { marginStart = a.dp(12) })
-            card.addView(a.icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 20))
-            result.addView(card, lp(MATCH, WRAP))
+            status.text = if (list.childCount == 0) Tx6.membersEmpty else ""
         }
+    }
+
+    private fun row(p: AdmPerson): View {
+        val card = a.row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8))
+            background = rippleRect(s.onSurface)
+            isClickable = true
+            setOnClickListener {
+                close()
+                onPick(p)
+            }
+        }
+        val face = AvatarView(a, p.name, 44)
+        if (p.photo.isNotEmpty()) RoomPics.into(a, p.photo, face)
+        card.addView(face, lp(a.dp(44), a.dp(44)))
+        card.addView(a.text(p.name, Ty.bodyLarge, s.onSurface, 1), lp(0, WRAP, 1f).apply { marginStart = a.dp(12) })
+        card.addView(a.icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 20))
+        return card
     }
 }
 

@@ -59,6 +59,7 @@ object Prefetch {
     fun all(ctx: Context) {
         if (!Backend.REMOTE || !Session.loggedIn(ctx)) return allDone()
         val app = ctx.applicationContext
+        RoomWarm.all(app)
         val now = System.currentTimeMillis()
         val list = Demo.channels.filter { it.cloud && !it.preview && it.removed.isEmpty() && !ChBan.has(app, it.id) }
             .sortedByDescending { it.lastAt }
@@ -187,6 +188,9 @@ object Prefetch {
     /* ---------- comments of the newest posts ---------- */
 
     fun comments(ctx: Context, ch: Channel) {
-        ch.posts.filter { it.cloud && it.cmt >= 0 }.takeLast(3).forEach { CommentsCache.warm(ctx, ch.id, it.id) }
+        val c = ch.posts.filter { it.cloud && it.cmt >= 0 }
+        val want = (c.takeLast(6) + c.filter { it.cmt > 0 }.takeLast(24)).distinctBy { it.id }
+        want.forEachIndexed { i, p -> main.postDelayed({ CommentsCache.warm(ctx, ch.id, p.id) }, i * 90L) }
+        if (ch.owned) MembersCache.prefetch(ctx, ch.id)
     }
 }

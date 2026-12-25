@@ -68,22 +68,41 @@ object ImeAware {
                 WindowInsets.CONSUMED
             }
         } else {
+            var sysB = 0
+            var sysL = 0
+            var sysT = 0
+            var sysR = 0
+            var kb = 0
+            fun pad() {
+                root.setPadding(sysL, sysT, sysR, max(sysB, kb))
+            }
             root.setOnApplyWindowInsetsListener { v, ins ->
                 @Suppress("DEPRECATION")
-                v.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop, ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+                run {
+                    sysL = ins.systemWindowInsetLeft
+                    sysT = ins.systemWindowInsetTop
+                    sysR = ins.systemWindowInsetRight
+                    sysB = ins.systemWindowInsetBottom
+                }
+                pad()
                 ins
             }
-            if (onIme != null) {
-                var last = false
-                val r = Rect()
-                root.viewTreeObserver.addOnGlobalLayoutListener {
-                    root.getWindowVisibleDisplayFrame(r)
-                    val full = root.rootView.height
-                    val shown = full > 0 && full - r.bottom > full * 0.15f
-                    if (shown != last) {
-                        last = shown
-                        onIme(shown)
-                    }
+            var last = false
+            val r = Rect()
+            val loc = IntArray(2)
+            root.viewTreeObserver.addOnGlobalLayoutListener {
+                root.getWindowVisibleDisplayFrame(r)
+                val full = root.rootView.height
+                val shown = full > 0 && full - r.bottom > full * 0.15f
+                root.getLocationOnScreen(loc)
+                val over = if (shown) max(0, loc[1] + root.height - r.bottom) else 0
+                if (over != kb) {
+                    kb = over
+                    pad()
+                }
+                if (onIme != null && shown != last) {
+                    last = shown
+                    onIme(shown)
                 }
             }
         }

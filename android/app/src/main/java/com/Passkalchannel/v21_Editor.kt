@@ -166,6 +166,21 @@ object EdDraw {
         }
     }
 
+    fun inkOnly(c: Canvas, items: List<EdItem>, w: Float, h: Float) {
+        items.forEach { if (it.kind == EdItem.STROKE) stroke(c, it, w, h) else if (it.kind == EdItem.SHAPE) shape(c, it, w, h) }
+    }
+
+    fun one(c: Canvas, it: EdItem, w: Float, h: Float) {
+        if (it.kind == EdItem.STROKE) stroke(c, it, w, h) else if (it.kind == EdItem.SHAPE) shape(c, it, w, h)
+    }
+
+    fun topOnly(c: Canvas, ctx: Context, items: List<EdItem>, w: Float, h: Float) {
+        items.forEach {
+            if (it.kind == EdItem.TEXT) text(c, it, w, h)
+            else if (it.kind == EdItem.STICKER) sticker(c, ctx, it, w, h, false)
+        }
+    }
+
     private fun base(it: EdItem, w: Float): Paint = ink.apply {
         reset()
         isAntiAlias = true
@@ -483,7 +498,7 @@ class EdLayer(ctx: Context, private val accent: Int) : View(ctx) {
         c.save()
         c.clipRect(content)
         c.translate(content.left, content.top)
-        EdDraw.all(c, context, items, content.width(), content.height(), false)
+        drawCached(c)
         c.restore()
         val sel = selected ?: return
         if (sel !in items) return
@@ -501,6 +516,66 @@ class EdLayer(ctx: Context, private val accent: Int) : View(ctx) {
         c.drawLine(-hw - k, -hh - k, -hw + k, -hh + k, handle)
         c.drawLine(-hw - k, -hh + k, -hw + k, -hh - k, handle)
         c.restore()
+    }
+
+    private var baked: Bitmap? = null
+    private var bakedSig = 0L
+
+    private fun inkSig(list: List<EdItem>, w: Int, h: Int): Long {
+        var g = (w * 31L + h) * 31L + list.size
+        for (it in list) {
+            if (it.kind != EdItem.STROKE && it.kind != EdItem.SHAPE) continue
+            g = g * 31L + System.identityHashCode(it)
+            g = g * 31L + it.n
+            g = g * 31L + it.tool
+            g = g * 31L + it.color
+            g = g * 31L + it.size.toBits()
+            g = g * 31L + (if (it.fill) 1 else 0)
+        }
+        return g
+    }
+
+    private fun drawCached(c: Canvas) {
+        val w = content.width().toInt().coerceAtLeast(1)
+        val h = content.height().toInt().coerceAtLeast(1)
+        val cur = current
+        val rest = if (cur != null && items.isNotEmpty() && items[items.size - 1] === cur) items.subList(0, items.size - 1) else items
+        val ink = rest.count { it.kind == EdItem.STROKE || it.kind == EdItem.SHAPE }
+        val live = cur != null && (cur.kind == EdItem.STROKE || cur.kind == EdItem.SHAPE)
+        if (ink + (if (live) 1 else 0) < 12 || w * h > 12_000_000) {
+            EdDraw.all(c, context, items, content.width(), content.height(), false)
+            return
+        }
+        val sig = inkSig(rest, w, h)
+        var b = baked
+        if (b == null || b.width != w || b.height != h || sig != bakedSig) {
+            try {
+                if (b == null || b.width != w || b.height != h) {
+                    b?.recycle()
+                    b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    baked = b
+                } else b.eraseColor(Color.TRANSPARENT)
+                EdDraw.inkOnly(Canvas(b), rest, w.toFloat(), h.toFloat())
+                bakedSig = sig
+            } catch (e: OutOfMemoryError) {
+                baked = null
+                EdDraw.all(c, context, items, content.width(), content.height(), false)
+                return
+            }
+        }
+        if (live) {
+            val save = c.saveLayer(0f, 0f, content.width(), content.height(), null)
+            c.drawBitmap(b!!, 0f, 0f, null)
+            EdDraw.one(c, cur!!, content.width(), content.height())
+            c.restoreToCount(save)
+        } else c.drawBitmap(b!!, 0f, 0f, null)
+        EdDraw.topOnly(c, context, items, content.width(), content.height())
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        baked?.recycle()
+        baked = null
     }
 
     private fun local(it: EdItem, x: Float, y: Float): Pair<Float, Float> {
@@ -1213,6 +1288,8 @@ class MediaEditor private constructor(
     private val s: Mg = act.darkScheme()
     private val dialog = Dialog(act, android.R.style.Theme_Black_NoTitleBar)
     private val root = FrameLayout(act)
+    /** The column with the bar, the picture and the tools (everything under the text box). */
+    private val body = act.column()
     private val stage = FrameLayout(act)
     private var glView = FxGlView(act)
     private val layer = EdLayer(act, s.primary)
@@ -1227,13 +1304,18 @@ class MediaEditor private constructor(
     private val main = Handler(Looper.getMainLooper())
     private val undoBtn: FrameLayout
     private val doneBtn: FrameLayout
+    private val saveBtn: FrameLayout
+    private var lastTap = 0L
+    private var saving = false
     private val caption = EditText(act)
     private val capPanel = act.column()
     private var kit: CaptionKit? = null
     private var cropView: FreeCropView? = null
+    private var cropRead: TextView? = null
     private val textBox = FrameLayout(act)
     private val textInput = EditText(act)
     private var editingText: EdItem? = null
+    private var imeUp = false
     private var player: MediaPlayer? = null
     private var playing = false
     private var basePath: String? = null
@@ -1301,7 +1383,7 @@ class MediaEditor private constructor(
 
     init {
         root.setBackgroundColor(Color.BLACK)
-        val col = act.column()
+        val col = body
         val top = act.topBar(Color.BLACK)
         top.addView(act.iconButton(R.drawable.ic_close, Color.WHITE, Txt.cancel) { cancel() })
         top.addView(View(act), lp(0, 1, 1f))
@@ -1320,6 +1402,9 @@ class MediaEditor private constructor(
         // v35: a drawn ✓, a little bigger.
         doneCircle.addView(SvgIcon(act, Icons35.CHECK, s.onPrimary), flp(act.dp(28), act.dp(28), Gravity.CENTER))
         doneBtn.addView(doneCircle, flp(act.dp(46), act.dp(46), Gravity.CENTER))
+        saveBtn = svgButton(Icons35.DOWNLOAD, Txt.saveToGallery) { saveCopy() }
+        saveBtn.visibility = if (isVideo) View.GONE else View.VISIBLE
+        top.addView(saveBtn, lp(act.dp(48), act.dp(48)))
         top.addView(doneBtn, lp(act.dp(52), act.dp(52)).apply { marginEnd = act.dp(4) })
         if (isVideo && !album) doneBtn.visibility = View.GONE
         col.addView(top)
@@ -1352,7 +1437,7 @@ class MediaEditor private constructor(
             caption.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
             caption.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
             caption.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            caption.filters = arrayOf(InputFilter.LengthFilter(Limits.EDITOR_CAPTION))
+            caption.filters = Limits.captionFilters()
             field.addView(caption, lp(0, WRAP, 1f))
             (act as? V3Activity)?.let { v3 ->
                 val k = CaptionKit(v3, s, caption, capPanel, Limits.EDITOR_CAPTION, 0xCCFFFFFF.toInt())
@@ -1367,6 +1452,11 @@ class MediaEditor private constructor(
                 isClickable = true
                 contentDescription = Txt.send
                 setOnClickListener { finish() }
+                val v3 = act as? V3Activity
+                if (v3 != null && isVideo && onVideo != null && v3 is V3ChannelActivity) setOnLongClickListener {
+                    Sched.pickTime(v3, s) { at -> Sched.nextAt = at; finish() }
+                    true
+                }
                 addView(act.icon(R.drawable.ic_send, s.onPrimary, 22), flp(act.dp(22), act.dp(22), Gravity.CENTER))
             }
             line.addView(send, lp(act.dp(44), act.dp(44)).apply { marginStart = act.dp(8) })
@@ -1424,6 +1514,8 @@ class MediaEditor private constructor(
 
     /** While writing the caption (keyboard or emoji up): the tools step aside so the box sits right above them. */
     private fun writing(on: Boolean) {
+        // v47: not while a text is being written on the picture: the picture keeps its size (see holdBody).
+        if (on && textBox.visibility == View.VISIBLE) return
         val v = if (on) View.GONE else View.VISIBLE
         if (panel.visibility == v) return
         panel.visibility = v
@@ -1453,6 +1545,8 @@ class MediaEditor private constructor(
         }
         // v35: the caption stays right above the keyboard (Android 11+ by the keyboard's own inset).
         ImeAware.install(dialog.window, root) { up ->
+            imeUp = up
+            if (!up && textBox.visibility != View.VISIBLE) holdBody(false)
             if (up) writing(true) else root.postDelayed({ if (kit?.panelShown() != true) writing(false) }, 160)
         }
         main.post(loop)
@@ -1773,9 +1867,25 @@ class MediaEditor private constructor(
         val cv = cropView ?: FreeCropView(act).also {
             cropView = it
             stage.addView(it, flp(MATCH, MATCH))
+            val rd = act.text("", Ty.labelLarge, Color.WHITE, 1).apply {
+                gravity = Gravity.CENTER
+                setPadding(act.dp(14), act.dp(6), act.dp(14), act.dp(6))
+                background = rounded(0xB3000000.toInt(), act.dpf(16f))
+                textDirection = View.TEXT_DIRECTION_LTR
+            }
+            cropRead = rd
+            stage.addView(rd, flp(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = act.dp(10) })
+            it.onChange = { r ->
+                val iw = (r[2] - r[0]) * inf.shownW
+                val ih = (r[3] - r[1]) * inf.shownH
+                rd.text = "${iw.roundToInt()} × ${ih.roundToInt()}"
+                ed.crop = if (r[0] <= 0.002f && r[1] <= 0.002f && r[2] >= 0.998f && r[3] >= 0.998f) "orig" else VCrop.str(r)
+            }
         }
         cv.setRect(VCrop.rect(ed.crop, ed.zoom, inf.shownW.toFloat(), inf.shownH.toFloat()), false)
         cv.visibility = View.VISIBLE
+        cropRead?.visibility = View.VISIBLE
+        cv.onChange?.invoke(cv.rect())
         // v37: texts, stickers and drawings stay on screen while cropping (they looked lost before).
         layer.visibility = View.VISIBLE
         fit()
@@ -1787,6 +1897,7 @@ class MediaEditor private constructor(
         ed.crop = if (r[0] <= 0.002f && r[1] <= 0.002f && r[2] >= 0.998f && r[3] >= 0.998f) "orig" else VCrop.str(r)
         ed.zoom = 1f
         cv.visibility = View.GONE
+        cropRead?.visibility = View.GONE
         layer.visibility = View.VISIBLE
         refreshVideoShape()
         refreshTrimInfo()
@@ -2136,7 +2247,20 @@ class MediaEditor private constructor(
         }
         bar.addView(act.iconButton(R.drawable.ic_close, Color.WHITE, Txt.cancel) { closeText(false) })
         bar.addView(View(act), lp(0, 1, 1f))
-        bar.addView(act.textButton(Txt.done, s) { closeText(true) })
+        // v47: a drawn ✓ in place of the word, like the editor's own ✓ at the top.
+        val ok = FrameLayout(act).apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = Txt.done
+            setOnClickListener { closeText(true) }
+        }
+        val okCircle = FrameLayout(act).apply {
+            background = rippleRound(s.onPrimary, act.dpf(20f), s.primary)
+            isDuplicateParentStateEnabled = true
+        }
+        okCircle.addView(SvgIcon(act, Icons35.CHECK, s.onPrimary), flp(act.dp(24), act.dp(24), Gravity.CENTER))
+        ok.addView(okCircle, flp(act.dp(40), act.dp(40), Gravity.CENTER))
+        bar.addView(ok, lp(act.dp(48), act.dp(48)))
         textBox.addView(bar, flp(MATCH, WRAP, Gravity.TOP))
         textInput.background = null
         textInput.hint = Tx6.txHint
@@ -2168,8 +2292,26 @@ class MediaEditor private constructor(
         }
     }
 
+    /**
+     * v47: while a text is written, the column under the text box keeps the height it had, so the keyboard comes
+     * over the tools and the picture keeps its size and place (before, the window shrank by the keyboard and
+     * [fit] made the picture smaller). The text box itself still ends right above the keyboard. Let go once the
+     * text box is closed and the keyboard is down.
+     */
+    private fun holdBody(on: Boolean) {
+        val p = body.layoutParams as? FrameLayout.LayoutParams ?: return
+        val h = if (on) body.height else MATCH
+        // Only from the plain layout (not while the video caption's keyboard has the tools stepped aside).
+        if (on && (h <= 0 || panel.visibility != View.VISIBLE)) return
+        if (p.height == h) return
+        p.height = h
+        p.gravity = Gravity.TOP
+        body.layoutParams = p
+    }
+
     private fun openText(it: EdItem?) {
         if (tool != "text") pick("text")
+        if (textBox.visibility != View.VISIBLE) holdBody(true)
         editingText = it
         if (it != null) adoptText(it)
         styleInput()
@@ -2186,7 +2328,10 @@ class MediaEditor private constructor(
 
     private fun closeText(keep: Boolean) {
         (act.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(textInput.windowToken, 0)
-        textBox.animate().alpha(0f).setDuration(140).withEndAction { textBox.visibility = View.GONE }.start()
+        textBox.animate().alpha(0f).setDuration(140).withEndAction {
+            textBox.visibility = View.GONE
+            if (!imeUp) holdBody(false)
+        }.start()
         val it = editingText
         editingText = null
         if (!keep) return
@@ -2332,7 +2477,50 @@ class MediaEditor private constructor(
         }
     }
 
+    private fun saveCopy() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastTap < 700 || saving || busy || closed || isVideo) return
+        lastTap = now
+        val p = basePath ?: return
+        if (textBox.visibility == View.VISIBLE) closeText(true)
+        saving = true
+        saveBtn.alpha = 0.4f
+        val items = layer.items.map { it.copy() }
+        val state = fx.copy()
+        val app = act.applicationContext
+        Thread {
+            var ok = false
+            try {
+                val path = try { burn(app, p, 2560, items, state) } catch (e: OutOfMemoryError) { burn(app, p, 1600, items, state) }
+                if (path != null) {
+                    val name = "Passkal_" + System.currentTimeMillis() + ".jpg"
+                    val cv = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Passkal")
+                    }
+                    val uri = app.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                    if (uri != null) {
+                        app.contentResolver.openOutputStream(uri)?.use { o -> File(path).inputStream().use { it.copyTo(o) } }
+                        ok = true
+                    }
+                    File(path).delete()
+                }
+            } catch (e: Throwable) {
+                Watch.caught(e, "v21_Editor.kt:saveCopy")
+            }
+            act.runOnUiThread {
+                saving = false
+                saveBtn.alpha = 1f
+                SwipeSnack.show(root, s, if (ok) Tx6.videoSaved else Txt.saveFailed, error = !ok)
+            }
+        }.start()
+    }
+
     private fun finish() {
+        val tapNow = android.os.SystemClock.elapsedRealtime()
+        if (tapNow - lastTap < 700) return
+        lastTap = tapNow
         if (busy || closed) return
         if (textBox.visibility == View.VISIBLE) closeText(true)
         if (isVideo) {

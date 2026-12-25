@@ -27,6 +27,7 @@ open class MgSheet(val act: BaseActivity, private val heightFraction: Float? = n
 
     init {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        Secure6.inherit(act, dialog.window)
         panel.orientation = LinearLayout.VERTICAL
         val r = act.dpf(28f)
         panel.background = rounded(s.surfaceContainerLow, r, r, 0f, 0f)
@@ -79,11 +80,38 @@ open class MgSheet(val act: BaseActivity, private val heightFraction: Float? = n
             w.navigationBarColor = s.surfaceContainerLow
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         }
+        keepAboveKeyboard()
         panel.visibility = View.INVISIBLE
         panel.post {
             panel.translationY = panel.height.toFloat()
             panel.visibility = View.VISIBLE
             panel.animate().translationY(0f).setDuration(320).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+        }
+    }
+
+    private var wantH = 0
+
+    /** The keyboard never covers the sheet's lower part, and a tall sheet never grows out of the top of the screen. */
+    private fun keepAboveKeyboard() {
+        val lpP = panel.layoutParams as? FrameLayout.LayoutParams ?: return
+        wantH = lpP.height
+        if (wantH <= 0) return
+        val r = android.graphics.Rect()
+        val loc = IntArray(2)
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            try {
+                root.getWindowVisibleDisplayFrame(r)
+                root.getLocationOnScreen(loc)
+                val over = maxOf(0, loc[1] + root.height - r.bottom - root.paddingBottom)
+                val pad = if (over > act.dp(80)) over else 0
+                if (pad != root.paddingBottom) root.setPadding(0, 0, 0, pad)
+                val avail = root.height - root.paddingBottom - act.dp(24)
+                val h = if (avail in 1 until wantH) avail else wantH
+                if (lpP.height != h) {
+                    lpP.height = h
+                    panel.layoutParams = lpP
+                }
+            } catch (e: Throwable) { Watch.caught(e, "v2_Sheet.kt:kb") }
         }
     }
 

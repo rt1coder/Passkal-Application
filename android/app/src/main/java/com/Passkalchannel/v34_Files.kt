@@ -292,17 +292,20 @@ class ApkWarnSheet(act: BaseActivity, name: String, size: Long, private val onOp
 /** One file on its way up (kept on the phone, so it goes on after the app closes). */
 class FileJob(val key: String, val channel: Long, val uri: String, val name: String, val size: Long, val caption: String) {
     var id = ""
+    /** v48: posted by the server at this time (millis); 0 = now. */
+    var sched = 0L
     var parts = JSONArray()
     var stage = 0
 
     fun toJson(): JSONObject = JSONObject().put("key", key).put("ch", channel).put("uri", uri).put("name", name).put("size", size)
-        .put("cap", caption).put("id", id).put("parts", parts).put("stage", stage)
+        .put("cap", caption).put("id", id).put("parts", parts).put("stage", stage).put("sc", sched)
 
     companion object {
         fun from(o: JSONObject): FileJob = FileJob(o.optString("key"), o.optLong("ch"), o.optString("uri"), o.optString("name"), o.optLong("size"), o.optString("cap")).apply {
             id = o.optString("id")
             parts = o.optJSONArray("parts") ?: JSONArray()
             stage = o.optInt("stage")
+            sched = o.optLong("sc")
         }
     }
 }
@@ -359,14 +362,14 @@ object FileQueue {
         return try { ctx.contentResolver.openFileDescriptor(item.uri, "r")?.use { it.statSize } ?: -1L } catch (e: Throwable) { -1L }
     }
 
-    fun add(ctx: Context, channel: Long, item: FileItem, caption: String): String? {
+    fun add(ctx: Context, channel: Long, item: FileItem, caption: String, at: Long = 0L): String? {
         val app = ctx.applicationContext
         load(app)
         val name = FileSafety.clean(item.name)
         val size = sizeOf(app, item)
         if (size <= 0) return "empty"
         if (size > FileSafety.limit(name)) return if (FileSafety.isApk(name)) "apk_too_big" else "too_big"
-        synchronized(jobs) { jobs.add(FileJob("f" + System.nanoTime(), channel, item.uri.toString(), name, size, caption)) }
+        synchronized(jobs) { jobs.add(FileJob("f" + System.nanoTime(), channel, item.uri.toString(), name, size, caption).also { it.sched = at }) }
         save(app)
         kick(app)
         return null
@@ -513,6 +516,22 @@ object FileQueue {
             save(app)
         }
         if (j.key in dead) return "cancelled"
+        if (j.stage == 2 && j.sched > 0L) {
+            val lock = Object()
+            var res: Pair<Boolean, String?>? = null
+            main.post {
+                Sched.post(app, j.channel, j.caption, JSONObject().put("id", j.id), j.sched) { ok, err ->
+                    synchronized(lock) { res = Pair(ok, err); lock.notifyAll() }
+                }
+            }
+            synchronized(lock) { while (res == null) lock.wait(500) }
+            if (res!!.first != true) return if (res!!.second == "network") "retry" else res!!.second
+            synchronized(jobs) { jobs.remove(j) }
+            save(app)
+            progress.remove(j.key)
+            emit(j.key)
+            return null
+        }
         if (j.stage == 2) {
             val ch = Demo.find(j.channel) ?: return "not_found"
             val lock = Object()

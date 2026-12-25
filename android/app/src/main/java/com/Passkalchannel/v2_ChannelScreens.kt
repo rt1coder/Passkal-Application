@@ -87,7 +87,7 @@ class V2ChannelInfoActivity : BaseActivity() {
         col.addView(avatar)
         val nameRow = row().apply { gravity = Gravity.CENTER }
         nameRow.addView(text(ch.title, Ty.headlineSmallEmph, s.onSurface).apply { gravity = Gravity.CENTER })
-        if (ch.verified) nameRow.addView(icon(R.drawable.ic_check, s.primary, 20).apply { (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4) })
+        if (ch.verified) nameRow.addView(OfficialBadge(this), LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(4) })
         col.addView(nameRow, lp(WRAP, WRAP).apply { topMargin = dp(16) })
         subText = text("", Ty.bodySmall, s.onSurfaceVariant)
         col.addView(subText, lp(WRAP, WRAP).apply { topMargin = dp(4) })

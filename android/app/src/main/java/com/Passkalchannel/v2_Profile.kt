@@ -12,6 +12,7 @@ import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
 import android.text.Spanned
+import android.graphics.Color
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -37,7 +38,7 @@ class InvisibleFilter : InputFilter {
 
     companion object {
         fun isInvisible(c: Char): Boolean =
-            c in '​'..'‏' || c in '‪'..'‮' || c in '⁠'..'⁩' || c == '﻿' || c == '­' ||
+            (c in '​'..'‏' && c != '\u200D') || c in '‪'..'‮' || c in '⁠'..'⁩' || c == '﻿' || c == '­' ||
                 c == '؜' || c == '᠎' || Character.getType(c) == Character.CONTROL.toInt() && c != '\n'
     }
 }
@@ -440,17 +441,18 @@ class SettingsActivity : BaseActivity() {
         val root = column().apply { setBackgroundColor(s.surface) }
         val bar = topBar(s.surface)
         bar.addView(iconButton(R.drawable.ic_arrow_back, s.onSurface, Txt.back) { finish() })
-        bar.addView(text(Txt.settings, Ty.titleLarge, s.onSurface, 1), lp(0, WRAP, 1f))
+        // v46: this screen is the language picker, so its title says so (it said "Settings").
+        bar.addView(text(Txt.language, Ty.titleLarge, s.onSurface, 1), lp(0, WRAP, 1f))
         root.addView(bar)
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val col = column().apply { setPadding(dp(16), dp(8), dp(16), dp(24)) }
-        col.addView(sectionHeader(Txt.language, s), lp(MATCH, WRAP))
+        col.addView(sectionHeader(Tx46d.langInterface, s), lp(MATCH, WRAP))
         val langCard = card(s)
         enRadio = RadioView(this, s)
         arRadio = RadioView(this, s)
-        langCard.addView(langRow("English", Txt.languageEnglish, enRadio) { pick("en") })
+        langCard.addView(langRow("English", Txt.languageEnglish, "En", enRadio) { pick("en") })
         langCard.addView(cardDivider(s))
-        langCard.addView(langRow("العربية", Txt.languageArabic, arRadio) { pick("ar") })
+        langCard.addView(langRow("العربية", Txt.languageArabic, "ع", arRadio) { pick("ar") })
         col.addView(langCard, lp(MATCH, WRAP))
         col.addView(text(Txt.languageNote, Ty.bodySmall, s.onSurfaceVariant), lp(MATCH, WRAP).apply {
             topMargin = dp(8)
@@ -462,14 +464,21 @@ class SettingsActivity : BaseActivity() {
         return root
     }
 
-    private fun langRow(native: String, local: String, radio: RadioView, onClick: () -> Unit): View {
+    private fun langRow(native: String, local: String, mark: String, radio: RadioView, onClick: () -> Unit): View {
         val r = row().apply {
             setPadding(dp(16), dp(14), dp(16), dp(14))
             background = rippleRect(s.onSurface)
             isClickable = true
             setOnClickListener { onClick() }
         }
-        r.addView(IconBox.make(this, s, R.drawable.ic_language, s.secondary, IconBox.ROW, IconBox.ICON))
+        // v46: each language gets its own mark (En / ع) instead of the same globe twice.
+        r.addView(FrameLayout(this).apply {
+            background = rounded(0xFFA86CF3.toInt(), dpf(IconBox.ROW * 0.3f))
+            addView(text(mark, Ty.titleSmall, Color.WHITE, 1).apply {
+                gravity = Gravity.CENTER
+                typeface = Ty.face(700)
+            }, flp(MATCH, MATCH))
+        }, lp(dp(IconBox.ROW), dp(IconBox.ROW)))
         val texts = column()
         texts.addView(text(native, Ty.bodyLarge, s.onSurface))
         if (local != native) texts.addView(text(local, Ty.bodySmall, s.onSurfaceVariant))

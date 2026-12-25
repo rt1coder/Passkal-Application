@@ -102,6 +102,7 @@ class PullHeader(
     private var lastDir = 0f
     var progress = 0f
         private set
+    var onProgress: ((Float) -> Unit)? = null
 
     /** Every picture (main first): when open, tap the sides to go through them (a line for each on top). */
     private var keys: List<String> = emptyList()
@@ -232,6 +233,7 @@ class PullHeader(
         val v = p.coerceIn(0f, 1f)
         if (v == progress) return
         progress = v
+        onProgress?.invoke(v)
         round.visibility = if (v > 0f && bmp != null) View.INVISIBLE else View.VISIBLE
         more.visibility = if (v > 0.6f && menu != null) View.VISIBLE else View.GONE
         more.alpha = ((v - 0.6f) / 0.4f).coerceIn(0f, 1f)

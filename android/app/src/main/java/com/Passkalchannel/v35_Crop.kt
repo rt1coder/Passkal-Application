@@ -16,7 +16,8 @@ import kotlin.math.abs
 class FreeCropView(ctx: Context) : View(ctx) {
     private val content = RectF()
     private val r = floatArrayOf(0f, 0f, 1f, 1f)
-    private val dim = Paint().apply { color = 0x99000000.toInt() }
+    private val dim = Paint().apply { color = 0xB8000000.toInt() }
+    var onChange: ((FloatArray) -> Unit)? = null
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.WHITE
@@ -61,6 +62,7 @@ class FreeCropView(ctx: Context) : View(ctx) {
                 val t = a.animatedValue as Float
                 for (i in 0..3) r[i] = from[i] + (v[i] - from[i]) * t
                 invalidate()
+                onChange?.invoke(r)
             }
             start()
         }
@@ -142,10 +144,12 @@ class FreeCropView(ctx: Context) : View(ctx) {
                     if (drag and BOTTOM != 0) r[3] = (r[3] + dy).coerceIn(r[1] + min, 1f)
                 }
                 invalidate()
+                onChange?.invoke(r)
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 drag = 0
+                onChange?.invoke(r)
                 return true
             }
         }
