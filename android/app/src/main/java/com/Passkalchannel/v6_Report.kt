@@ -16,6 +16,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 class ReportGroup(val id: String, val label: String, val icon: Int, val reasons: List<Pair<String, String>>)
 
@@ -42,18 +43,25 @@ object ReportReasons {
     )
 }
 
-/** Reports: one per channel per day from this account. Sent to the server, kept here until then. */
+/**
+ * Reports: one per channel per day from this account (v47: and one per story, [story] = its id). Sent to the
+ * server, kept here until then.
+ */
 object ReportStore {
     private fun p(ctx: Context) = ctx.getSharedPreferences("passkal_v6_reports_" + Session.key(ctx).take(16), Context.MODE_PRIVATE)
     private fun today(): Long = System.currentTimeMillis() / 86_400_000L
+    private fun key(ch: Channel, story: String): String = if (story.isEmpty()) "r_${ch.id}" else "rs_$story"
 
-    fun reportedToday(ctx: Context, ch: Channel): Boolean = p(ctx).getLong("r_${ch.id}", -1L) == today()
+    fun reportedToday(ctx: Context, ch: Channel, story: String = ""): Boolean = p(ctx).getLong(key(ch, story), -1L) == today()
 
-    fun send(ctx: Context, ch: Channel, group: String, reason: String, note: String, done: (Boolean, String?) -> Unit) {
+    fun send(ctx: Context, ch: Channel, group: String, reason: String, note: String, story: String = "", done: (Boolean, String?) -> Unit) {
         val body = JSONObject().put("channel", ch.id).put("group", group).put("reason", reason).put("note", note)
+        // v47: a story: the same report, kind "story" with the story's id (the server checks it).
+        if (story.isNotEmpty()) body.put("kind", "story").put("story", story)
+        val k = key(ch, story)
         if (Backend.REMOTE_REPORTS && ch.cloud) {
             Api.call(ctx, "POST", "/v1/reports", body) { r ->
-                if (r.ok || r.error == "already") p(ctx).edit().putLong("r_${ch.id}", today()).apply()
+                if (r.ok || r.error == "already") p(ctx).edit().putLong(k, today()).apply()
                 done(r.ok, if (r.ok) null else Cloud.message(r.error))
             }
             return
@@ -66,12 +74,14 @@ object ReportStore {
         }
         queue.put(body.put("at", System.currentTimeMillis() / 1000L))
         while (queue.length() > 50) queue.remove(0)
-        prefs.edit().putString("queue", queue.toString()).putLong("r_${ch.id}", today()).apply()
+        prefs.edit().putString("queue", queue.toString()).putLong(k, today()).apply()
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ done(true, null) }, 700)
     }
 }
 
-class ReportSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a, 0.78f) {
+/** The report sheet for a channel, or (v47) for one of its stories ([story] = the story's id). */
+class ReportSheet(private val a: V3Activity, private val ch: Channel, private val story: String = "") : MgSheet(a, 0.78f) {
+    private val mainTitle = if (story.isEmpty()) Tx6.reportTitle else Tx47.storyReportTitle
     private val pages = FrameLayout(a)
     private val back: View
     private val title: TextView
@@ -90,9 +100,10 @@ class ReportSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(
         back.visibility = View.GONE
         head.addView(back)
         val texts = a.column()
-        title = a.text(Tx6.reportTitle, Ty.titleLarge, s.onSurface, 1)
+        title = a.text(mainTitle, Ty.titleLarge, s.onSurface, 1)
         texts.addView(title)
-        texts.addView(a.text(ch.title, Ty.bodyMedium, s.onSurfaceVariant, 1))
+        val sub = if (story.isEmpty()) ch.title else String.format(Locale.US, Tx47.storyFrom, ch.title)
+        texts.addView(a.text(sub, Ty.bodyMedium, s.onSurfaceVariant, 1))
         head.addView(texts, lp(0, WRAP, 1f).apply { marginStart = a.dp(16) })
         col.addView(head, lp(MATCH, WRAP))
         col.addView(pages, lp(MATCH, 0, 1f))
@@ -102,8 +113,8 @@ class ReportSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(
     }
 
     override fun show() {
-        if (ReportStore.reportedToday(a, ch)) {
-            a.errorNote(Tx6.reportAlready)
+        if (ReportStore.reportedToday(a, ch, story)) {
+            a.errorNote(if (story.isEmpty()) Tx6.reportAlready else Tx47.storyReportAlready)
             return
         }
         super.show()
@@ -117,11 +128,12 @@ class ReportSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(
         list.addView(a.text(Tx6.reportWhy, Ty.titleSmall, s.primary, 2).apply {
             setPadding(a.dp(24), a.dp(4), a.dp(24), a.dp(8))
         }, lp(MATCH, WRAP))
-        ReportReasons.groups().forEach { g ->
+        // v47: a story has no messages to report: those reasons are left out for it.
+        ReportReasons.groups().filter { story.isEmpty() || it.id != "messages" }.forEach { g ->
             val r = rowBase { openGroup(g) }
             r.addView(a.icon(g.icon, s.onSurfaceVariant, 24))
             r.addView(a.text(g.label, Ty.bodyLarge, s.onSurface, 2), lp(0, WRAP, 1f).apply { marginStart = a.dp(16) })
-            r.addView(a.icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 20).apply { if (a.isRtl3()) scaleX = -1f })
+            r.addView(a.icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 20))
             list.addView(r, lp(MATCH, WRAP))
         }
         scroll.addView(list)
@@ -201,7 +213,7 @@ class ReportSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(
         if (groupId.isEmpty() || sending) return
         groupId = ""
         reasonId = ""
-        title.text = Tx6.reportTitle
+        title.text = mainTitle
         back.visibility = View.GONE
         a.hideKeyboard()
         if (animate) swap(groupsPage(), forward = false)
@@ -225,7 +237,7 @@ class ReportSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(
         sending = true
         a.hideKeyboard()
         btn.setBusy(true)
-        ReportStore.send(a, ch, groupId, reasonId, note) { ok, error ->
+        ReportStore.send(a, ch, groupId, reasonId, note, story) { ok, error ->
             sending = false
             btn.setBusy(false)
             if (!ok) {

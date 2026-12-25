@@ -798,8 +798,8 @@ object Tx6 {
     val fmtLink: String get() = t("fmtLink", "Link")
     val fmtPlain: String get() = t("fmtPlain", "Plain")
     val linkTitle: String get() = t("linkTitle", "Add a link")
-    val linkRule: String get() = t("linkRule", "https:// only, 30 characters at most")
-    val linkBad: String get() = t("linkBad", "Only https:// links of up to 30 characters are allowed.")
+    val linkRule: String get() = t("linkRule", "https:// only, 150 characters at most")
+    val linkBad: String get() = t("linkBad", "Only https:// links of up to 150 characters are allowed.")
     val linkAdd: String get() = t("linkAdd", "Add")
     val linkNothing: String get() = t("linkNothing", "This channel doesn't exist or was deleted")
     val privacyTitle: String get() = t("privacyTitle", "Privacy policy")
@@ -854,6 +854,11 @@ object Tx6 {
     fun serverError(code: String?): String = when (code) {
         "network", "no_server" -> errNetwork
         "rate_limited" -> errBusy
+        // v45: speed limits, own-channel boosts, virtual phones at sign-up, an app too old to send the phone check.
+        "slow_down" -> Tx45.slowDownText()
+        "own_channel" -> Tx45.ownChannel
+        "virtual_device" -> Tx45.virtualDevice
+        "device_check" -> Tx45.deviceCheck
         "unofficial_app" -> errOfficial
         "update_required" -> errUpdate
         "device_limit" -> deviceAccountLimit
@@ -861,7 +866,8 @@ object Tx6 {
         "banned" -> bannedKey
         "banned_device" -> bannedDevice
         "removed_deleted", "removed_violation" -> channelDeletedNote
-        "bad_link", "bad_format" -> linkBad
+        "bad_link" -> linkBad
+        "bad_format" -> errGeneric
         null, "" -> errGeneric
         else -> "$errGeneric ($code)"
     }

@@ -289,6 +289,8 @@ object Api {
             if (auth && r.code == 403 && r.error == "banned") BanEnd.banned(app)
             // 2F key: this session is locked; the lock screen opens (the server refuses everything else).
             if (auth && r.code == 423 && r.error == "locked") LockGate.hit(app, t0)
+            // v45: "too fast": the seconds to wait, for the message that says so.
+            if (r.error == "slow_down") SlowDown45.note(r.data)
             main.post { done(r) }
         }
     }
