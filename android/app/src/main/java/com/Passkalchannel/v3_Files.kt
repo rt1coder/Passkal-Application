@@ -652,7 +652,7 @@ class FileSheet(act: BaseActivity, private val onSend: (List<FileItem>, String) 
         caption.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         caption.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         caption.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        caption.filters = arrayOf(InputFilter.LengthFilter(Limits.CAPTION))
+        caption.filters = Limits.captionFilters()
         sendBar.addView(caption, lp(0, WRAP, 1f))
         val fab = FrameLayout(act)
         val circleBtn = FrameLayout(act).apply {
@@ -660,6 +660,11 @@ class FileSheet(act: BaseActivity, private val onSend: (List<FileItem>, String) 
             isClickable = true
             contentDescription = Txt.send
             setOnClickListener { send() }
+            val v3 = act as? V3ChannelActivity
+            if (v3 != null) setOnLongClickListener {
+                if (selected.isNotEmpty() && v3.canSchedule()) Sched.pickTime(v3, s) { at -> Sched.nextAt = at; send() }
+                true
+            }
             addView(act.icon(R.drawable.ic_send, s.onPrimary, 24), flp(act.dp(24), act.dp(24), Gravity.CENTER))
         }
         fab.addView(circleBtn, flp(act.dp(56), act.dp(56), Gravity.CENTER))

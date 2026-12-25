@@ -61,7 +61,7 @@ class V35SharedActivity : V3Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ch = Demo.find(intent.getLongExtra("id", 0L)) ?: return finish()
-        Secure6.set(this, !ch.isPublic)
+        Secure6.set(this, ch.protect)
         tab = intent.getIntExtra("tab", 0).coerceIn(0, 3)
         posts.addAll(ch.posts.filter { it.cloud && it.pending == 0 }.sortedByDescending { it.id })
         oldest = posts.minOfOrNull { it.id } ?: 0

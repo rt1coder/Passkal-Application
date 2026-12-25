@@ -31,6 +31,9 @@ class V3LoginActivity : BaseActivity() {
         const val KEY = 2
         const val CONFIRM = 3
         const val KEY_LOGIN = 4
+        // v44: the Gmail check, between the name and the new key.
+        const val EMAIL = 5
+        const val CODE = 6
     }
 
     private var step = WELCOME
@@ -54,6 +57,11 @@ class V3LoginActivity : BaseActivity() {
     private lateinit var keyStep: V2KeyStep
     private lateinit var confirm: V2ConfirmStep
     private lateinit var keyLogin: V2KeyLoginStep
+    private lateinit var appealBox: V44AppealBox
+    private var appealKey = ""
+    private lateinit var emailStep: V44EmailStep
+    private lateinit var codeStep: V44CodeStep
+    private lateinit var emailCard: V44EmailCard
 
     /** Opened from the profile's "Add account": a second account joins the first one. */
     private var adding = false
@@ -125,16 +133,27 @@ class V3LoginActivity : BaseActivity() {
         formCol.addView(subtitle, lp(MATCH, WRAP).apply { topMargin = dp(6) })
 
         welcome = V2WelcomeStep(this, s, onNext = { showStep(NAME, true) }, onLogin = { showStep(KEY_LOGIN, true) })
-        name = V2NameStep(this, s) { first, last -> createKey(first, last) }
+        name = V2NameStep(this, s) { first, last -> nameDone(first, last) }
         // First name and family name: 15 letters each, no hidden characters.
         name.first.input.filters = arrayOf(InvisibleFilter(), InputFilter.LengthFilter(Limits.PERSON_NAME))
         name.last.input.filters = arrayOf(InvisibleFilter(), InputFilter.LengthFilter(Limits.PERSON_NAME))
         keyStep = V2KeyStep(this, s) { copyKey() }
         // The key is shown only now: a red warning right under it.
         keyStep.addView(KeyWarning(this, s), 1, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        // v44: the hidden e-mail that proved this isn't a robot (only its fingerprint is kept).
+        emailCard = V44EmailCard(this, s)
+        keyStep.addView(emailCard, 2, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        emailStep = V44EmailStep(this, s) { email -> sendCode(email) }
+        codeStep = V44CodeStep(this, s, onVerify = { code -> verifyCode(code) }, onResend = { resendCode() })
         confirm = V2ConfirmStep(this, s) { ok -> bottomButton.setActive(ok) }
-        keyLogin = V2KeyLoginStep(this, s) { ok -> bottomButton.setActive(ok) }
-        steps = listOf(welcome, name, keyStep, confirm, keyLogin)
+        keyLogin = V2KeyLoginStep(this, s) { ok ->
+            bottomButton.setActive(ok)
+            if (::appealBox.isInitialized && keyLogin.key != appealKey) appealBox.hide()
+        }
+        // v44: "Appeal" under a banned key.
+        appealBox = V44AppealBox(this, s)
+        keyLogin.addView(appealBox, lp(MATCH, WRAP).apply { topMargin = dp(12) })
+        steps = listOf(welcome, name, keyStep, confirm, keyLogin, emailStep, codeStep)
         val host = FrameLayout(this)
         steps.forEach { host.addView(it, flp(MATCH, WRAP)) }
         formCol.addView(host, lp(MATCH, WRAP).apply { topMargin = dp(12) })
@@ -174,10 +193,10 @@ class V3LoginActivity : BaseActivity() {
         return frame
     }
 
-    /** Dots: 4 for a new account, 2 for "Log in with Passkal". */
-    private fun dotCount() = if (step == KEY_LOGIN) 2 else 4
+    /** Dots: 6 for a new account (name, e-mail, code, key, confirm), 2 for "Log in with Passkal". */
+    private fun dotCount() = if (step == KEY_LOGIN) 2 else 6
 
-    private fun dotIndex() = if (step == KEY_LOGIN) 1 else step
+    private fun dotIndex() = if (step == KEY_LOGIN) 1 else order(step)
 
     private fun updateDots(animate: Boolean) {
         if (dots.size != dotCount()) {
@@ -213,7 +232,14 @@ class V3LoginActivity : BaseActivity() {
         }
     }
 
-    private fun order(i: Int) = if (i == KEY_LOGIN) 1 else i
+    private fun order(i: Int) = when (i) {
+        KEY_LOGIN -> 1
+        EMAIL -> 2
+        CODE -> 3
+        KEY -> 4
+        CONFIRM -> 5
+        else -> i
+    }
 
     private fun showStep(target: Int, animate: Boolean) {
         val forward = order(target) > order(step) || (target == KEY_LOGIN && step == WELCOME)
@@ -225,6 +251,8 @@ class V3LoginActivity : BaseActivity() {
             NAME -> Txt.nameTitle
             KEY -> Txt.keyTitle
             CONFIRM -> Txt.confirmTitle
+            EMAIL -> Tx44.emailTitle
+            CODE -> Tx44.codeTitle
             else -> Txt.loginKeyTitle
         }
         subtitle.text = when (step) {
@@ -232,6 +260,8 @@ class V3LoginActivity : BaseActivity() {
             NAME -> Txt.nameSubtitle
             KEY -> Txt.keySubtitle
             CONFIRM -> Txt.confirmSubtitle
+            EMAIL -> Tx44.emailSubtitle
+            CODE -> Tx44.codeSubtitle.replace("%s", "\u2066${SignupMail.masked}\u2069")
             else -> Txt.loginKeySubtitle
         }
         updateDots(animate)
@@ -245,8 +275,16 @@ class V3LoginActivity : BaseActivity() {
                 .setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
         }
         hideKeyboard()
+        if (step != CODE) codeStep.stop()
         when (step) {
             NAME -> name.first.focus()
+            EMAIL -> {
+                // v46: back from the code step (or after a new language): the same address, not a new start.
+                if (emailStep.field.value.isEmpty() && SignupMail.email.isNotEmpty()) emailStep.field.setText(SignupMail.email)
+                emailStep.start()
+                emailStep.field.focus()
+            }
+            CODE -> codeStep.field.focus()
             CONFIRM -> {
                 bottomButton.setActive(false)
                 confirm.start(key)
@@ -258,23 +296,105 @@ class V3LoginActivity : BaseActivity() {
         }
     }
 
-    /** Name entered: ask the key source (local now, Firebase later) for a new key. */
-    private fun createKey(first: String, last: String) {
+    /** Name entered: the key already made for this name, or the Gmail check first (v44). */
+    private fun nameDone(first: String, last: String) {
         if (key.isNotEmpty() && first == firstName && last == lastName) {
             showStep(KEY, true)
             return
         }
-        name.button.setBusy(true)
+        firstName = first
+        lastName = last
+        if (!Backend.REMOTE || SignupMail.ticket.isNotEmpty()) createKey(first, last, name.button) else showStep(EMAIL, true)
+    }
+
+    /** v44: the e-mail is checked by the server, which sends the 12-digit code. */
+    private fun sendCode(email: String) {
+        // v46: a code already sent to this address on this phone: back to it, with the time it has left.
+        // Only "Send a new code" sends another e-mail (the server checks this too).
+        val left = SignupMail.liveFor(email)
+        if (left > 0L) {
+            showStep(CODE, true)
+            codeStep.start(left)
+            return
+        }
+        emailStep.button.setBusy(true)
+        SignupMail.start(this, email) { r ->
+            emailStep.button.setBusy(false)
+            if (r.ok) {
+                showStep(CODE, true)
+                codeStep.start(r.data?.optLong("ttl", 120L) ?: 120L)
+            } else {
+                emailStep.showError(signupError(r))
+            }
+        }
+    }
+
+    private fun resendCode() {
+        codeStep.button.setBusy(true)
+        SignupMail.resend(this) { r ->
+            codeStep.button.setBusy(false)
+            when {
+                r.ok -> codeStep.start(r.data?.optLong("ttl", 120L) ?: 120L)
+                r.error == "signup_blocked" -> codeStep.blocked(signupError(r))
+                r.error == "too_soon" -> codeStep.note(signupError(r))
+                r.error == "code_expired" || r.error == "bad_session" -> {
+                    showStep(EMAIL, true)
+                    emailStep.showError(Tx44.emailRequired)
+                }
+                else -> snack(signupError(r))
+            }
+        }
+    }
+
+    private fun verifyCode(code: String) {
+        hideKeyboard()
+        codeStep.button.setBusy(true)
+        SignupMail.verify(this, code) { r ->
+            codeStep.button.setBusy(false)
+            when {
+                r.ok && SignupMail.ticket.isNotEmpty() -> {
+                    codeStep.stop()
+                    createKey(firstName, lastName, codeStep.button)
+                }
+                r.error == "bad_code" -> codeStep.wrong(Tx44.wrongCode)
+                r.error == "signup_blocked" -> codeStep.blocked(signupError(r))
+                r.error == "email_used" -> codeStep.blocked(Tx44.emailUsed)
+                r.error == "code_expired" -> codeStep.wrong(Tx44.codeEnded)
+                else -> snack(signupError(r))
+            }
+        }
+    }
+
+    private fun signupError(r: ApiResult): String {
+        val until = r.data?.optLong("until", 0L) ?: 0L
+        if (r.error == "signup_blocked" && until > 0L) return Tx44.blockedUntil(until)
+        val wait = r.data?.optLong("wait", 0L) ?: 0L
+        if (r.error == "too_soon" && wait > 0L) return Tx44.tooSoonIn.replace("%s", String.format(java.util.Locale.US, "%d:%02d", wait / 60, wait % 60))
+        return Tx44.error(r.error)
+    }
+
+    /** Ask the key source (the server) for a new key: with the ticket from the right code. */
+    private fun createKey(first: String, last: String, busy: PrimaryButton) {
+        busy.setBusy(true)
         PasskalKey.source(this).create(first, last) { newKey, error ->
-            name.button.setBusy(false)
+            busy.setBusy(false)
             if (newKey == null || !PasskalKey.isValid(newKey)) {
-                snack(error ?: Txt.saveFailed)
+                if (error == Tx44.emailRequired || error == Tx44.emailUsed) {
+                    SignupMail.ticket = ""
+                    showStep(EMAIL, true)
+                    emailStep.showError(error ?: Tx44.emailRequired)
+                } else {
+                    snack(error ?: Txt.saveFailed)
+                }
                 return@create
             }
             firstName = first
             lastName = last
             key = newKey
             keyStep.setKey(newKey)
+            emailCard.show(SignupMail.masked)
+            SignupMail.ticket = ""
+            SignupMail.email = ""
             showStep(KEY, true)
         }
     }
@@ -308,7 +428,15 @@ class V3LoginActivity : BaseActivity() {
                 if (account == null) {
                     when {
                         error == null -> keyLogin.showNotFound()
-                        error.startsWith(BANNED_PREFIX) -> keyLogin.showBanned(error.removePrefix(BANNED_PREFIX))
+                        error.startsWith(BANNED_PREFIX) -> {
+                            val msg = error.removePrefix(BANNED_PREFIX)
+                            keyLogin.showBanned(msg)
+                            // A banned key (not a banned phone) can appeal while the account waits its 3 days.
+                            if (msg == Tx6.serverError("banned")) {
+                                appealKey = typed
+                                appealBox.show(typed)
+                            }
+                        }
                         else -> snack(error)
                     }
                 } else {
@@ -350,6 +478,10 @@ class V3LoginActivity : BaseActivity() {
         when (step) {
             WELCOME -> {}
             KEY_LOGIN -> showStep(WELCOME, true)
+            EMAIL -> showStep(NAME, true)
+            CODE -> showStep(EMAIL, true)
+            KEY -> showStep(NAME, true)
+            CONFIRM -> showStep(KEY, true)
             else -> showStep(step - 1, true)
         }
     }

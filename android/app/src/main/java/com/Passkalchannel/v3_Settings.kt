@@ -95,14 +95,14 @@ class V3SettingsActivity : V3Activity() {
         root.addView(bar)
         val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
         val col = column().apply { setPadding(dp(16), dp(8), dp(16), dp(24)) }
-        // v35: "Passkal features" 💡 opens the @PasskalAdv channel (news about new features).
+        // v35: "Passkal features" 💡 opens the @PasskalFeatures channel (news about new features).
         val feat = card(s)
         val fr = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
             background = rippleRect(s.onSurface)
             isClickable = true
-            setOnClickListener { if (Once.ok("features_ch")) InternalLink.open(this@V3SettingsActivity, PublicLink.WEB + "PasskalAdv") }
+            setOnClickListener { if (Once.ok("features_ch")) InternalLink.open(this@V3SettingsActivity, PublicLink.WEB + "PasskalFeatures") }
         }
         fr.addView(FrameLayout(this).apply {
             background = rounded(0xFFFFC53D.toInt(), dpf(12f))
@@ -112,9 +112,45 @@ class V3SettingsActivity : V3Activity() {
         ft.addView(text(Tx35.featuresRow, Ty.bodyLarge, s.onSurface, 1))
         ft.addView(text(Tx35.featuresRowSub, Ty.bodySmall, s.onSurfaceVariant, 2))
         fr.addView(ft, lp(0, WRAP, 1f).apply { marginStart = dp(14); marginEnd = dp(8) })
-        fr.addView(icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 18).apply { if (rtl3) scaleX = -1f })
+        // The chevron is auto-mirrored for right-to-left (flipping it again would point it the wrong way).
+        fr.addView(icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 18))
+        // v46: a warm amber wash so the features card reads as news, not as one more setting.
+        feat.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            intArrayOf(androidx.core.graphics.ColorUtils.blendARGB(s.surfaceContainerLow, 0xFFFFC53D.toInt(), if (s.dark) 0.12f else 0.22f), s.surfaceContainerLow),
+        ).apply { cornerRadius = dpf(28f) }
         feat.addView(fr, lp(MATCH, WRAP))
-        col.addView(feat, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
+        col.addView(feat, lp(MATCH, WRAP).apply { bottomMargin = dp(4) })
+        // v46: grouped like a settings screen should be: General, Privacy and security, Help and community,
+        // Terms and policies, Account; each with its title, the cards rising in one after another.
+        val cards = ArrayList<View>()
+        cards.add(feat)
+        // v48: scan a channel's / post's / the app's QR code with the camera.
+        val scanCard = card(s)
+        val qrRow = row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rippleRect(s.onSurface)
+            isClickable = true
+            setOnClickListener { if (Once.ok("qr_scan")) QrScanSheet(this@V3SettingsActivity).show() }
+        }
+        qrRow.addView(FrameLayout(this).apply {
+            background = rounded(s.primaryContainer, dpf(12f))
+            addView(SvgIcon(this@V3SettingsActivity, Icons34.CAMERA, s.onPrimaryContainer), flp(dp(22), dp(22), Gravity.CENTER))
+        }, lp(dp(40), dp(40)))
+        val qrCol = column()
+        qrCol.addView(text(Tx48.qrScan, Ty.bodyLarge, s.onSurface, 1))
+        qrCol.addView(text(Tx48.qrHint, Ty.bodySmall, s.onSurfaceVariant, 2))
+        qrRow.addView(qrCol, lp(0, WRAP, 1f).apply { marginStart = dp(14); marginEnd = dp(8) })
+        qrRow.addView(icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 18))
+        scanCard.addView(qrRow, lp(MATCH, WRAP))
+        col.addView(scanCard, lp(MATCH, WRAP).apply { topMargin = dp(8) })
+        cards.add(scanCard)
+        fun section(title: String, card: View, gap: Int = 8) {
+            col.addView(sectionHeader(title, s), lp(MATCH, WRAP).apply { topMargin = dp(gap) })
+            col.addView(card, lp(MATCH, WRAP))
+            cards.add(card)
+        }
         val c = card(s)
         c.addView(infoRow(s, Tx3.downloadSettings, "", R.drawable.ic_download, s.primary, trailing = R.drawable.ic_chevron_right) {
             open(V3DownloadSettingsActivity::class.java)
@@ -130,38 +166,32 @@ class V3SettingsActivity : V3Activity() {
         c.addView(infoRow(s, Tx6.textRow, Tx6.textRowSub, R.drawable.ic_text_fields, s.secondary, trailing = R.drawable.ic_chevron_right) {
             open(V21TextSizeActivity::class.java)
         })
-        c.addView(cardDivider(s))
-        c.addView(infoRow(s, Tx6.helpRow, Tx6.helpRowSub, R.drawable.ic_help, s.tertiary, trailing = R.drawable.ic_chevron_right) {
-            open(V6HelpActivity::class.java)
-        })
-        c.addView(cardDivider(s))
-        // v36: feedback to Passkal (text up to 600 characters + one picture).
-        // v38: Passkal's official channel (@ThePsskal).
-        c.addView(infoRow(s, Tx35.officialRow, "@ThePsskal", R.drawable.ic_campaign, s.primary, trailing = R.drawable.ic_chevron_right) {
-            if (Once.ok("official_ch")) InternalLink.open(this, PublicLink.WEB + "ThePsskal")
-        })
-        c.addView(cardDivider(s))
-        // v37: GitHub Passkal: opens the channel @Gitpass.
-        c.addView(infoRow(s, Tx35.githubRow, Tx35.githubRowSub, R.drawable.ic_github, s.primary, trailing = R.drawable.ic_chevron_right) {
-            InternalLink.open(this, PublicLink.WEB + "Gitpass")
-        })
-        c.addView(cardDivider(s))
-        c.addView(infoRow(s, Tx35.fbTitle, Tx35.fbRowSub, R.drawable.ic_chat, s.primary, trailing = R.drawable.ic_chevron_right) {
-            open(V36FeedbackActivity::class.java)
-        })
-        c.addView(cardDivider(s))
-        c.addView(infoRow(s, Tx6.termsTitle, "", R.drawable.ic_doc, s.tertiary, trailing = R.drawable.ic_chevron_right) {
-            openLegal(PrivacyStore.TERMS)
-        })
-        c.addView(cardDivider(s))
-        c.addView(infoRow(s, Tx6.privacyTitle, "", R.drawable.ic_shield, s.tertiary, trailing = R.drawable.ic_chevron_right) {
-            openLegal(PrivacyStore.PRIVACY)
-        })
-        col.addView(c, lp(MATCH, WRAP))
-        // Security: 2F key (for allowed accounts) and self-destruct.
+        section(Tx46d.secGeneral, c, 4)
+
+        // Privacy and security: "Block screenshots" (v44, the whole app; private channels always block them),
+        // then the 2F key (allowed accounts) and self-destruct.
+        val sec = card(s)
+        val ssw = IosSwitch(this, s.dark)
+        ssw.setChecked(ShotGuard.all(this), false)
+        ssw.onChange = { on -> ShotGuard.setAll(this, on) }
+        val sr = row().apply {
+            setPadding(dp(16), dp(14), dp(12), dp(14))
+            background = rippleRect(s.onSurface)
+            isClickable = true
+            setOnClickListener {
+                ssw.setChecked(!ssw.checked, true)
+                ShotGuard.setAll(this@V3SettingsActivity, ssw.checked)
+            }
+        }
+        sr.addView(IconBox.make(this, s, R.drawable.ic_visibility, s.primary, IconBox.ROW, IconBox.ICON))
+        val st = column()
+        st.addView(text(Tx44.screenshotsTitle, Ty.bodyLarge, s.onSurface))
+        st.addView(text(Tx44.screenshotsBody, Ty.bodySmall, s.onSurfaceVariant))
+        sr.addView(st, lp(0, WRAP, 1f).apply { marginStart = dp(16); marginEnd = dp(12) })
+        sr.addView(ssw)
+        sec.addView(sr)
         if (Backend.REMOTE && Session.loggedIn(this)) {
-            col.addView(View(this), lp(1, dp(16)))
-            val sec = card(s)
+            sec.addView(cardDivider(s))
             if (LockState.allowed(this)) {
                 sec.addView(infoRow(s, Tx6.lockRow, if (LockState.on(this)) Tx6.lockRowOn else Tx6.lockRowOff, R.drawable.ic_shield, s.accent,
                     trailing = R.drawable.ic_chevron_right) { open(V16LockSetupActivity::class.java) })
@@ -199,24 +229,71 @@ class V3SettingsActivity : V3Activity() {
             sec.addView(sdRow)
             sec.addView(sdNote)
             SelfDestruct.load(this) { d -> if (!isFinishing && d >= 0) drawSd(d) }
-            col.addView(sec, lp(MATCH, WRAP))
         }
+        section(Tx46d.secPrivacy, sec)
+
+        // Help and community: help, Passkal's official channel (v38), GitHub Passkal (v37), feedback (v36).
+        val help = card(s)
+        help.addView(infoRow(s, Tx6.helpRow, Tx6.helpRowSub, R.drawable.ic_help, s.tertiary, trailing = R.drawable.ic_chevron_right) {
+            open(V6HelpActivity::class.java)
+        })
+        help.addView(cardDivider(s))
+        help.addView(infoRow(s, Tx35.officialRow, "@Passkal", R.drawable.ic_campaign, s.primary, trailing = R.drawable.ic_chevron_right) {
+            if (Once.ok("official_ch")) InternalLink.open(this, PublicLink.WEB + "Passkal")
+        })
+        help.addView(cardDivider(s))
+        help.addView(infoRow(s, Tx35.githubRow, Tx35.githubRowSub, R.drawable.ic_github, s.primary, trailing = R.drawable.ic_chevron_right) {
+            InternalLink.open(this, PublicLink.WEB + "Gitpass")
+        })
+        help.addView(cardDivider(s))
+        help.addView(infoRow(s, Tx35.fbTitle, Tx35.fbRowSub, R.drawable.ic_chat, s.primary, trailing = R.drawable.ic_chevron_right) {
+            open(V36FeedbackActivity::class.java)
+        })
+        section(Tx46d.secCommunity, help)
+
+        val legal = card(s)
+        legal.addView(infoRow(s, Tx6.termsTitle, "", R.drawable.ic_doc, s.tertiary, trailing = R.drawable.ic_chevron_right) {
+            openLegal(PrivacyStore.TERMS)
+        })
+        legal.addView(cardDivider(s))
+        legal.addView(infoRow(s, Tx6.privacyTitle, "", R.drawable.ic_shield, s.tertiary, trailing = R.drawable.ic_chevron_right) {
+            openLegal(PrivacyStore.PRIVACY)
+        })
+        section(Tx46d.secLegal, legal)
+
         // Deleting the account: its own card, in red, two steps.
         if (Backend.REMOTE && Session.loggedIn(this)) {
-            col.addView(View(this), lp(1, dp(16)))
             val danger = card(s)
             danger.addView(infoRow(s, Tx6.deleteAccount, "", R.drawable.ic_delete, s.error, trailing = R.drawable.ic_chevron_right, valueColor = s.error) {
                 open(V8DeleteAccountActivity::class.java)
             })
-            col.addView(danger, lp(MATCH, WRAP))
+            section(Tx46d.secAccount, danger)
         }
+
+        // The version, small and quiet at the very bottom (like Telegram's footer).
+        col.addView(text(Fmt2.format(Tx46d.version, appVersion()), Ty.bodySmall, s.onSurfaceVariant, 1).apply {
+            gravity = Gravity.CENTER
+            alpha = 0.8f
+        }, lp(MATCH, WRAP).apply { topMargin = dp(20) })
         scroll.addView(col)
         root.addView(scroll, lp(MATCH, 0, 1f))
-        // Rows rise in one after another.
-        c.alpha = 0f
-        c.translationY = dpf(12f)
-        c.animate().alpha(1f).translationY(0f).setDuration(260).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+        // Cards rise in one after another.
+        cards.forEachIndexed { i, v ->
+            v.alpha = 0f
+            v.translationY = dpf(12f)
+            v.animate().alpha(1f).translationY(0f).setStartDelay(i * 45L).setDuration(260).setInterpolator(PathInterpolator(0.2f, 0f, 0f, 1f)).start()
+        }
         return root
+    }
+
+    /** "45 (47)": the version name and number of this copy. */
+    @Suppress("DEPRECATION")
+    private fun appVersion(): String = try {
+        val p = packageManager.getPackageInfo(packageName, 0)
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) p.longVersionCode else p.versionCode.toLong()
+        (p.versionName ?: "") + " (" + code + ")"
+    } catch (e: Throwable) {
+        ""
     }
 }
 

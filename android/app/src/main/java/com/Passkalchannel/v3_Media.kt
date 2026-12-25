@@ -56,7 +56,7 @@ class V3SharedMediaActivity : V3Activity() {
             return
         }
         ch = found
-        Secure6.set(this, !ch.isPublic)
+        Secure6.set(this, ch.protect)
         result = SharedMedia.collect(this, ch)
         tab = if (Rules6.FILES_ON) intent.getIntExtra("tab", 0).coerceIn(0, 1) else 0
         setScreen(build())
@@ -185,7 +185,7 @@ class V3SharedMediaActivity : V3Activity() {
                     cell.setOnClickListener {
                         DownloadPrefs.markDownloaded(this@V3SharedMediaActivity, ch, e.post)
                         val sub = Time3.day(this@V3SharedMediaActivity, e.post.date) + " · " + Time3.message(this@V3SharedMediaActivity, e.post.date)
-                        ChannelPhotoViewer3(this@V3SharedMediaActivity, ph, cell.image, ch.title, sub, RichText.plain(DemoText3.of(ch, e.post))).show()
+                        ChannelPhotoViewer3(this@V3SharedMediaActivity, ph, cell.image, ch.title, sub, RichText.plain(DemoText3.of(ch, e.post)), !ch.protect).show()
                     }
                 } else if (att != null) {
                     cell.tag = att.path

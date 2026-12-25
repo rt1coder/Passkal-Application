@@ -32,6 +32,9 @@ class StartActivity : Activity() {
         root.addView(BirdLogo(this), FrameLayout.LayoutParams(dp(96), dp(96), Gravity.CENTER))
         setContentView(root)
         val app = applicationContext
+        // v46: this screen isn't a BaseActivity, so the app's context wasn't set yet: without it the first sync
+        // below couldn't keep each channel's story time (the stories row then stayed empty).
+        if (PkSpanCtx.app == null) PkSpanCtx.app = app
         Demo.load(app)
         main.postDelayed({ open(go) }, 2000)
         Prefetch.afterAll { main.post { open(go) } }

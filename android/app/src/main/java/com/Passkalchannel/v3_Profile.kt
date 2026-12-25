@@ -94,6 +94,12 @@ class V3ProfileActivity : V3Activity() {
         col.addView(idBox(), lp(WRAP, WRAP).apply { topMargin = dp(2) })
         val bio = ProfileStore.bio(this)
         if (bio.isNotBlank()) col.addView(ProfileParts.bioCard(this, s, bio), lp(MATCH, WRAP).apply { topMargin = dp(16) })
+        // v46: your date of birth (tap: change it; on the day: confetti).
+        Birthday46.mine(this)?.let { b ->
+            col.addView(BirthdayUi46.card(this, s, b, true, "me", { findViewById<View>(android.R.id.content) as? FrameLayout }) {
+                BirthdaySheet46(this) { if (!isFinishing) setScreen(build()) }.show()
+            }, lp(MATCH, WRAP).apply { topMargin = dp(if (bio.isNotBlank()) 12 else 16) })
+        }
         ProfileMore.channel(this)?.let { o ->
             col.addView(sectionHeader(Tx6.profChannel, s), lp(MATCH, WRAP))
             col.addView(ProfileParts.channelCard(this, s, o), lp(MATCH, WRAP))
@@ -297,6 +303,20 @@ class V3ProfileEditActivity : V3Activity() {
         bioField.onChange = { t -> setCount(bioCount, t.length, 120) }
         col.addView(bioCount, lp(MATCH, WRAP).apply { marginStart = dp(16); marginEnd = dp(16); topMargin = dp(4) })
         col.addView(text(Tx6.profBioNote, Ty.bodySmall, s.onSurfaceVariant), lp(MATCH, WRAP).apply { marginStart = dp(16); marginEnd = dp(16) })
+        // v46: date of birth (its own sheet; saved there, not with ✓).
+        if (Backend.REMOTE) {
+            val bdBox = FrameLayout(this)
+            fun drawBd() {
+                bdBox.removeAllViews()
+                bdBox.addView(BirthdayUi46.editRow(this, s) {
+                    hideKeyboard()
+                    BirthdaySheet46(this) { if (!isFinishing) drawBd() }.show()
+                }, flp(MATCH, WRAP))
+            }
+            drawBd()
+            col.addView(sectionHeader(Tx46d.birthday, s), lp(MATCH, WRAP))
+            col.addView(bdBox, lp(MATCH, WRAP))
+        }
         if (Backend.REMOTE) {
             val chBox = FrameLayout(this)
             fun drawCh() {
@@ -474,35 +494,29 @@ class V3ProfileEditActivity : V3Activity() {
         }
         hideKeyboard()
         if (Backend.REMOTE && !serverOk) {
-            if (sending) return
-            sending = true
-            save.setActive(false)
+            // v57: it shows at once; the picture and the server follow in the background.
+            val app = applicationContext
+            val name = nameField.value.trim()
+            val bio = bioField.value.trim()
+            val p = photoPath
+            val keyBefore = ProfileStore.photoKey(this)
             val send = { key: String ->
-                Cloud.saveProfile(this, nameField.value.trim(), key, bioField.value.trim()) { err ->
-                    sending = false
-                    save.setActive(true)
-                    if (err != null) errorNote(Cloud.message(err)) else {
-                        ProfileStore.setPhotoKey(this, key)
-                        serverOk = true
-                        saveProfile()
-                    }
+                Cloud.saveProfile(app, name, key, bio) { err ->
+                    if (err != null) Toast.makeText(app, Cloud.message(err), Toast.LENGTH_LONG).show()
+                    else ProfileStore.setPhotoKey(app, key)
                 }
             }
-            // A new picture goes up first (R2); no picture = ""; unchanged = the one the server has.
-            val p = photoPath
+            ProfileStore.save(this, name, "", bio, p)
+            saved = true
+            if (originalPhoto != null && originalPhoto != p) Images.delete(originalPhoto)
             when {
                 p == null -> send("")
-                p == originalPhoto -> send(ProfileStore.photoKey(this))
-                else -> Cloud.uploadPicture(this, p) { id, err ->
-                    if (id == null) {
-                        sending = false
-                        save.setActive(true)
-                        errorNote(Cloud.message(err))
-                    } else {
-                        send(id)
-                    }
+                p == originalPhoto -> send(keyBefore)
+                else -> Cloud.uploadPicture(app, p) { id, err ->
+                    if (id == null) Toast.makeText(app, Cloud.message(err), Toast.LENGTH_LONG).show() else send(id)
                 }
             }
+            finish()
             return
         }
         ProfileStore.save(this, nameField.value.trim(), "", bioField.value.trim(), photoPath)

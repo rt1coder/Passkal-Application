@@ -29,11 +29,11 @@ object Confirm35 {
         if (body.isNotBlank()) box.addView(ctx.text(body, Ty.bodyMedium, s.onSurfaceVariant), lp(MATCH, WRAP).apply { topMargin = ctx.dp(14) })
         val buttons = ctx.row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
         buttons.addView(ctx.textButton(no, s) { dialog.dismiss(); onNo?.invoke() })
-        val y = ctx.text(yes, Ty.labelLarge, if (danger) Color.WHITE else s.onPrimary, 1).apply {
+        val y = ctx.text(yes, Ty.labelLarge, Color.WHITE, 1).apply {
             gravity = Gravity.CENTER
             setPadding(ctx.dp(20), 0, ctx.dp(20), 0)
             minHeight = ctx.dp(40)
-            background = ripple(Color.WHITE, null, rounded(if (danger) s.error else s.primary, ctx.dpf(20f)))
+            background = ripple(Color.WHITE, null, rounded(if (danger) s.error else s.accent, ctx.dpf(20f)))
             isClickable = true
             setOnClickListener {
                 dialog.dismiss()
@@ -195,7 +195,7 @@ object CenterMenu {
                     a.onClick()
                 }
             }
-            r.addView(IconBox.make(ctx, s, a.icon, if (a.danger) s.error else s.primary, IconBox.ROW, IconBox.ICON))
+            r.addView(ctx.icon(a.icon, if (a.danger) s.error else s.onSurfaceVariant, 20))
             r.addView(ctx.text(a.label, Ty.bodyLarge, if (a.danger) s.error else s.onSurface, 1), lp(0, WRAP, 1f).apply { marginStart = ctx.dp(14) })
             card.addView(r, lp(MATCH, WRAP))
         }

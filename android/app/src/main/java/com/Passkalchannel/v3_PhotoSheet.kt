@@ -43,6 +43,8 @@ class PhotoSheet3(
     /** v35: one photo or video straight to its editor (a story): no ticks, no caption here, camera first. */
     private val pickOne: ((Uri, Boolean) -> Unit)? = null,
     private val heading: String? = null,
+    /** v48: a long press on Send: the pictures go out later (day / time wheels). */
+    private val onSchedule: ((List<Uri>, String, Long) -> Unit)? = null,
 ) : MgSheet(act, 0.72f) {
     // v34: the live camera as the first square (Telegram-like), and Gallery | File at the bottom.
     private val off = if (!single && onCamera != null) 1 else 0
@@ -184,10 +186,10 @@ class PhotoSheet3(
         caption.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         caption.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         caption.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        caption.filters = arrayOf(InputFilter.LengthFilter(Limits.CAPTION))
+        caption.filters = Limits.captionFilters()
         field.addView(caption, lp(0, WRAP, 1f))
         (act as? V3Activity)?.let { v3 ->
-            val k = CaptionKit(v3, s, caption, sendBar, Limits.CAPTION, s.onSurfaceVariant)
+            val k = CaptionKit(v3, s, caption, sendBar, Limits.MEDIA_CAPTION, s.onSurfaceVariant)
             kit = k
             field.addView(k.button, lp(act.dp(44), act.dp(48)))
         }
@@ -198,6 +200,19 @@ class PhotoSheet3(
             isClickable = true
             contentDescription = Txt.send
             setOnClickListener { send() }
+            if (onSchedule != null) setOnLongClickListener {
+                val v3 = act as? V3Activity
+                if (v3 != null && selected.isNotEmpty() && selected.none { it.video }) {
+                    Sched.pickTime(v3, s) { at ->
+                        val text = RichCap.of(caption)
+                        val list = selected.map { uriOf(it) }
+                        preview?.close()
+                        close()
+                        onSchedule.invoke(list, text, at)
+                    }
+                }
+                true
+            }
             addView(act.icon(R.drawable.ic_send, s.onPrimary, 24), flp(act.dp(24), act.dp(24), Gravity.CENTER))
         }
         fab.addView(circleBtn, flp(act.dp(56), act.dp(56), Gravity.CENTER))
@@ -617,10 +632,10 @@ class PickPreview3(private val sheet: PhotoSheet3, private val item: GalleryItem
         captionBox.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         captionBox.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         captionBox.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        captionBox.filters = arrayOf(InputFilter.LengthFilter(Limits.CAPTION))
+        captionBox.filters = Limits.captionFilters()
         field.addView(captionBox, lp(0, WRAP, 1f))
         (act as? V3Activity)?.let { v3 ->
-            val k = CaptionKit(v3, s, captionBox, bottom, Limits.CAPTION, 0xCCFFFFFF.toInt())
+            val k = CaptionKit(v3, s, captionBox, bottom, Limits.MEDIA_CAPTION, 0xCCFFFFFF.toInt())
             kit = k
             field.addView(k.button, lp(act.dp(44), act.dp(48)))
         }
@@ -719,6 +734,7 @@ class ChannelPhotoViewer3(
     title: String,
     subtitle: String,
     caption: String?,
+    private val canSave: Boolean = true,
 ) : PhotoViewer(act, source, from) {
     private var subView: android.widget.TextView? = null
     private var capView: android.widget.TextView? = null
@@ -734,7 +750,7 @@ class ChannelPhotoViewer3(
                 SheetAction(Txt.saveToGallery, R.drawable.ic_download) { saveToGallery() },
             ), dark = true)
         }
-        top.addView(moreBtn)
+        if (canSave) top.addView(moreBtn)
         keepBarsInside()
         subView = texts.getChildAt(1) as? android.widget.TextView
         capView = act.text(caption?.trim().orEmpty(), Ty.bodyMedium, Color.WHITE, 4).apply {

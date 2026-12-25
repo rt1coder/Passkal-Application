@@ -31,6 +31,11 @@ class V36FeedbackActivity : V3Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v45: feedback is sent from a signed-in account only (the server needs the account's sign-in).
+        if (!Session.loggedIn(this)) {
+            finish()
+            return
+        }
         val root = column().apply { setBackgroundColor(s.surface) }
         val bar = topBar(s.surface)
         bar.addView(iconButton(R.drawable.ic_arrow_back, s.onSurface, Txt.back) { finish() })

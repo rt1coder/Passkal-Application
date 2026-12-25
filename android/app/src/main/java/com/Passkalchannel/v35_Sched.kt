@@ -17,7 +17,7 @@ import java.util.Calendar
 import java.util.Locale
 
 object Sched {
-    class Item(val id: String, val text: String, val at: Long, val silent: Boolean)
+    class Item(val id: String, val text: String, val at: Long, val silent: Boolean, val kind: String = "")
 
     private val counts = HashMap<Long, Int>()
     private val asked = HashSet<Long>()
@@ -35,25 +35,62 @@ object Sched {
 
     /** Day, then time (themed pickers); at least a minute ahead, at most 30 days. */
     fun pickTime(a: V3Activity, s: Mg, done: (Long) -> Unit) {
-        val now = Calendar.getInstance()
-        val c = Calendar.getInstance().apply { add(Calendar.MINUTE, 10) }
-        val theme = dialogTheme(s)
-        val dp = DatePickerDialog(a, theme, { _, y, m, d ->
-            c.set(Calendar.YEAR, y)
-            c.set(Calendar.MONTH, m)
-            c.set(Calendar.DAY_OF_MONTH, d)
-            TimePickerDialog(a, theme, { _, h, min ->
-                c.set(Calendar.HOUR_OF_DAY, h)
-                c.set(Calendar.MINUTE, min)
-                c.set(Calendar.SECOND, 0)
-                val at = c.timeInMillis
-                if (at < System.currentTimeMillis() + 60_000L) return@TimePickerDialog a.errorNote(Tx35.schedTooSoon)
-                done(at)
-            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), android.text.format.DateFormat.is24HourFormat(a)).show()
-        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
-        dp.datePicker.minDate = now.timeInMillis - 1000
-        dp.datePicker.maxDate = now.timeInMillis + 30L * 24 * 3600 * 1000
-        dp.show()
+        SchedPick48(a, done).show()
+    }
+
+    private fun kindLabel(kind: String, text: String): String {
+        val k = when (kind) {
+            "photo" -> Tx48.schedKindPhoto
+            "album" -> Tx48.schedKindAlbum
+            "voice" -> Tx48.schedKindVoice
+            "video" -> Tx48.schedKindVideo
+            "file" -> Tx48.schedKindFile
+            else -> ""
+        }
+        return if (k.isEmpty()) text else if (text.isEmpty()) k else "$k · $text"
+    }
+
+    /** v48: a time picked just before a video / file is sent (taken by the job that is made next). */
+    @Volatile var nextAt = 0L
+
+    fun takeNext(): Long {
+        val v = nextAt
+        nextAt = 0L
+        return v
+    }
+
+    /** v48: schedules an uploaded item without a screen (jobs that finish in the background). */
+    fun post(app: Context, chId: Long, caption: String, media: JSONObject?, at: Long, done: (Boolean, String?) -> Unit) {
+        val fitted = Ents.fit(RichCap.text(caption), RichCap.ents(caption))
+        val body = JSONObject().put("channel", chId).put("text", fitted.first).put("at", at).put("silent", silent(app, chId))
+        if (fitted.second.startsWith("[")) body.put("ents", JSONArray(fitted.second))
+        if (media != null) body.put("media", media)
+        Api.call(app, "POST", "/v1/posts/schedule", body) { r ->
+            if (r.ok) counts[chId] = count(chId) + 1
+            done(r.ok, r.error)
+        }
+    }
+
+    /** v48: a picture / album / voice / video / file already uploaded (its id), posted by the server at [at]. */
+    fun addMedia(a: V3Activity, ch: Channel, caption: String, media: JSONObject?, album: JSONArray?, at: Long, done: (Boolean) -> Unit) {
+        val fitted = Ents.fit(RichCap.text(caption), RichCap.ents(caption))
+        val body = JSONObject().put("channel", ch.id).put("text", fitted.first).put("at", at).put("silent", silent(a, ch.id))
+        if (fitted.second.startsWith("[")) body.put("ents", JSONArray(fitted.second))
+        if (media != null) body.put("media", media)
+        if (album != null) body.put("album", album)
+        Api.call(a.applicationContext, "POST", "/v1/posts/schedule", body) { r ->
+            if (!a.isFinishing) {
+                if (r.ok) {
+                    counts[ch.id] = count(ch.id) + 1
+                    a.note(String.format(Locale.US, Tx35.schedDone, whenText(a, at)))
+                } else a.errorNote(when (r.error) {
+                    "sched_full" -> Tx35.schedFull
+                    "bad_time" -> Tx35.schedTooSoon
+                    else -> Cloud.message(r.error)
+                })
+            }
+            done(r.ok)
+        }
     }
 
     fun add(a: V3Activity, ch: Channel, text: String, ents: String, at: Long, done: (Boolean) -> Unit) {
@@ -80,7 +117,7 @@ object Sched {
             val arr = r.data?.optJSONArray("items")
             if (!r.ok || arr == null) return@call done(null)
             val out = (0 until arr.length()).mapNotNull { i ->
-                arr.optJSONObject(i)?.let { Item(it.optString("id"), it.optString("text"), it.optLong("at"), it.optBoolean("silent")) }
+                arr.optJSONObject(i)?.let { Item(it.optString("id"), it.optString("text"), it.optLong("at"), it.optBoolean("silent"), it.optString("kind")) }
             }
             counts[ch.id] = out.size
             done(out)
@@ -152,7 +189,7 @@ object Sched {
                 row.addView(IconBox.svg(a, s, Icons35.CLOCK, s.primary, IconBox.ROW, IconBox.ICON))
                 val t = a.column()
                 t.addView(a.text(whenText(a, it0.at) + if (it0.silent) "  🔕" else "", Ty.labelLarge, s.primary, 1))
-                t.addView(a.text(it0.text, Ty.bodyMedium, s.onSurface, 2).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG })
+                t.addView(a.text(kindLabel(it0.kind, it0.text), Ty.bodyMedium, s.onSurface, 2).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG })
                 row.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = a.dp(14); marginEnd = a.dp(8) })
                 row.addView(FrameLayout(a).apply {
                     isClickable = true

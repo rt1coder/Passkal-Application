@@ -6,20 +6,34 @@ package com.Passkalchannel
 import org.json.JSONObject
 
 object PostLinks {
-    const val WEB = "https://passkalcom.web.app/p/"
+    const val WEB = "https://passkal.cc.cd/p/"
     private val codeRx = Regex("^[A-Za-z0-9]{12}$")
-    private val rx = Regex("^(?:https?://passkalcom\\.web\\.app/p/|passkal://p/)([A-Za-z0-9]{12})/?$", RegexOption.IGNORE_CASE)
+    private val rx = Regex("^(?:https?://(?:passkal\\.cc\\.cd|passkalcom\\.web\\.app)/p/|passkal://p/)([A-Za-z0-9]{12})/?$", RegexOption.IGNORE_CASE)
 
     fun code(url: String): String? = rx.matchEntire(url.trim())?.groupValues?.get(1)
 
     fun matches(url: String): Boolean = code(url) != null
 
+    private val codes = HashMap<String, String>()
+
+    /** Asks for the link while the menu is open, so the copy itself is instant. */
+    fun warm(a: V3Activity, ch: Channel, post: Post) {
+        val key = "${ch.id}_${post.id}"
+        if (codes.containsKey(key) || !ch.cloud || !post.cloud || post.pending != 0) return
+        Api.call(a, "POST", "/v1/posts/link", JSONObject().put("channel", ch.id).put("id", post.id)) { r ->
+            val c = r.data?.optString("code").orEmpty()
+            if (r.ok && codeRx.matches(c)) codes[key] = c
+        }
+    }
+
     fun copy(a: V3Activity, ch: Channel, post: Post) {
         if (!ch.cloud || !post.cloud || post.pending != 0 || !Once.ok("post_link", 800)) return
+        codes["${ch.id}_${post.id}"]?.let { return a.copyNote(WEB + it, Tx35.postLinkCopied) }
         Api.call(a, "POST", "/v1/posts/link", JSONObject().put("channel", ch.id).put("id", post.id)) { r ->
             if (a.isFinishing) return@call
             val c = r.data?.optString("code").orEmpty()
             if (!r.ok || !codeRx.matches(c)) return@call a.errorNote(Cloud.message(r.error ?: "network"))
+            codes["${ch.id}_${post.id}"] = c
             a.copyNote(WEB + c, Tx35.postLinkCopied)
         }
     }

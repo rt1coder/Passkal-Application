@@ -158,7 +158,7 @@ object Tx35 {
     val unrestrict: String get() = t("unrestrict", "Remove restriction")
     val restrictDone: String get() = t("restrictDone", "%s is restricted: no comments, reactions or messages here.")
     val unrestrictDone: String get() = t("unrestrictDone", "%s is no longer restricted.")
-    val channelFull: String get() = t("channelFull", "This channel has reached 100,000 members.")
+    val channelFull: String get() = t("channelFull", "This channel is currently full.")
     val esTitle: String get() = t("esTitle", "Channel emoji")
     val esSub: String get() = t("esSub", "Free for channel owners: a moving emoji right after your channel's name, for everyone to see.")
     val esRemove: String get() = t("esRemove", "Remove")
@@ -255,8 +255,7 @@ object Tx35 {
     val postLinkCopied: String get() = t("postLinkCopied", "Post link copied")
     val postLinkNone: String get() = t("postLinkNone", "This post doesn't exist or was deleted")
     val postLinkPrivate: String get() = t("postLinkPrivate", "This post is in a private channel you haven't joined")
-    val stickers: String get() = t("stickers", "Stickers")
     val officialRow: String get() = t("officialRow", "Passkal official channel")
     val faq19q: String get() = t("faq19q", "What if a friend says he can hack Passkal or expose its data?")
-    val faq19a: String get() = t("faq19a", "Welcome! We respect security researchers. Passkal runs a Bug Bounty program: we are new, so our rewards are modest, from \$100 up to \$500 for serious reports. Please don't disclose any vulnerability you find publicly; write to Passkalvuln@outlook.com. We accept any report that proves a threat to the safety of Passkal users' data. Researchers who find a vulnerability are listed on our thanks page. Details and how to report: passkalcom.web.app/PasskalBugs · Thanks list: passkalcom.web.app/Thankspasskal")
+    val faq19a: String get() = t("faq19a", "Welcome! We respect security researchers. Passkal runs a Bug Bounty program: we are new, so our rewards are modest, from \$100 up to \$500 for serious reports. Please don't disclose any vulnerability you find publicly; write to Passkalvuln@outlook.com. We accept any report that proves a threat to the safety of Passkal users' data. Researchers who find a vulnerability are listed on our thanks page. You can learn more here: passkalcom.web.app/Thankspasskal")
 }
