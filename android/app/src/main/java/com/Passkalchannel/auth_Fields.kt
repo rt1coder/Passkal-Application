@@ -42,7 +42,10 @@ class MgTextField(
         box.minimumHeight = ctx.dp(56)
 
         input.style(Ty.bodyLarge, s.onSurface)
-        if (monospace) input.typeface = Typeface.MONOSPACE
+        if (monospace) {
+            input.typeface = Typeface.MONOSPACE
+            input.setLineSpacing(0f, 1.18f)
+        }
         input.background = null
         input.setPadding(ctx.dp(16), ctx.dp(16), ctx.dp(16), ctx.dp(16))
         input.minHeight = ctx.dp(56)
@@ -167,6 +170,7 @@ class KeyCard(ctx: Context, private val s: Mg, onTap: () -> Unit) : LinearLayout
 
         keyText.style(MgType(16f, 26f, 500, 0f), s.onSurface)
         keyText.typeface = Typeface.MONOSPACE
+        keyText.setLineSpacing(0f, 1.18f)
         keyText.gravity = Gravity.CENTER
         keyText.layoutDirection = View.LAYOUT_DIRECTION_LTR
         keyText.textDirection = View.TEXT_DIRECTION_LTR

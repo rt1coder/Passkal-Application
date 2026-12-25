@@ -34,7 +34,7 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
         col.addView(a.text(ch.title, Ty.titleLarge, s.onSurface, 1), lp(MATCH, WRAP))
         tabRow.setPadding(a.dp(4), a.dp(4), a.dp(4), a.dp(4))
         tabRow.background = rounded(s.surfaceContainerHigh, a.dpf(22f))
-        for (i in 0..1) {
+        for (i in 0..2) {
             val t = a.text("", Ty.labelLarge, s.onSurfaceVariant, 1).apply {
                 gravity = Gravity.CENTER
                 isClickable = true
@@ -61,6 +61,7 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
         val labels = listOf(
             Tx6.membersTab + (if (subs >= 0) "  " + subs else ""),
             Tx6.bannedTab + (if (bans >= 0) "  " + bans else ""),
+            Tx48.restrictedTab,
         )
         tabViews.forEachIndexed { i, t ->
             t.text = labels[i]
@@ -86,7 +87,7 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
         val my = ++token
         val body = JSONObject().put("channel", ch.id)
         if (next > 0) body.put("after", next)
-        val path = if (tab == 0) "/v1/channels/members" else "/v1/channels/bans"
+        val path = if (tab == 0) "/v1/channels/members" else if (tab == 1) "/v1/channels/bans" else "/v1/channels/restricts"
         val first = next == 0L
         Api.call(a, "POST", path, body) { r ->
             if (my != token) return@call
@@ -108,13 +109,13 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
 
     private fun fill(d: JSONObject, animate: Boolean) {
         next = d.optLong("next", 0L)
-        if (tab == 0) subs = d.optInt("count", subs) else bans = d.optInt("count", 0)
+        if (tab == 0) subs = d.optInt("count", subs) else if (tab == 1) bans = d.optInt("count", 0)
         drawTabs()
-        val arr = d.optJSONArray(if (tab == 0) "members" else "bans")
+        val arr = d.optJSONArray(if (tab == 0) "members" else if (tab == 1) "bans" else "restricts")
         val n = arr?.length() ?: 0
         for (i in 0 until n) {
             val o = arr!!.optJSONObject(i) ?: continue
-            val row = if (tab == 0) memberRow(o) else banRow(o)
+            val row = if (tab == 0) memberRow(o) else if (tab == 1) banRow(o) else restrictRow(o)
             list.addView(row, lp(MATCH, WRAP))
             if (animate) {
                 row.alpha = 0f
@@ -123,7 +124,7 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
             }
         }
         if (list.childCount == 0) {
-            status.text = if (tab == 0) Tx6.membersEmpty else Tx6.bannedEmpty
+            status.text = if (tab == 0) Tx6.membersEmpty else if (tab == 1) Tx6.bannedEmpty else Tx48.restrictedEmpty
             status.visibility = View.VISIBLE
         } else {
             status.visibility = View.GONE
@@ -184,6 +185,24 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
         return row
     }
 
+    private fun restrictRow(o: JSONObject): View {
+        val uid = o.optString("uid")
+        val gone = o.optBoolean("gone")
+        val name = if (gone) Tx6.membersGone else o.optString("name").ifEmpty { Tx6.membersNoName }
+        val row = a.row().apply { gravity = Gravity.CENTER_VERTICAL; setPadding(a.dp(4), a.dp(8), 0, a.dp(8)) }
+        row.addView(face(o, 46), lp(a.dp(46), a.dp(46)))
+        val texts = a.column()
+        texts.addView(a.text(name, Ty.bodyLarge, s.onSurface, 1))
+        texts.addView(a.text(Tx48.restrictedAt(when3(o.optLong("at"))), Ty.bodySmall, s.onSurfaceVariant, 1))
+        row.addView(texts, lp(0, WRAP, 1f).apply { marginStart = a.dp(12) })
+        row.addView(a.tonalButton(Tx48.unrestrict, null, s, 36) {
+            removeRow(row)
+            MembersCache.drop(ch.id)
+            Restricts.toggle(a, ch, uid, name, false)
+        }, lp(WRAP, a.dp(36)))
+        return row
+    }
+
     private fun confirmBan(uid: String, name: String, row: View) {
         Confirm35.show(a, s, Tx6.banRemove, String.format(Locale.US, Tx6.banConfirm, name), Tx6.banRemove, Txt.close) {
             // At once on screen; the server follows (on a refusal the list is read again).
@@ -226,7 +245,7 @@ class MembersSheet(private val a: V3Activity, private val ch: Channel, startTab:
         row.animate().alpha(0f).translationX(if (a.isRtl3()) a.dpf(-60f) else a.dpf(60f)).setDuration(220).withEndAction {
             list.removeView(row)
             if (list.childCount == 0) {
-                status.text = if (tab == 0) Tx6.membersEmpty else Tx6.bannedEmpty
+                status.text = if (tab == 0) Tx6.membersEmpty else if (tab == 1) Tx6.bannedEmpty else Tx48.restrictedEmpty
                 status.visibility = View.VISIBLE
             }
         }.start()

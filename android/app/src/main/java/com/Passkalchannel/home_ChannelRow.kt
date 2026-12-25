@@ -46,7 +46,7 @@ class ChannelRow(
         // Title line: name, verified check, muted bell (16dp marks, lifted 3dp, 4dp gap).
         val title = ctx.text(ch.title, if (loud) Ty.titleMediumEmph else Ty.titleMedium, s.onSurface, 1)
         val marks = mutableListOf<View>()
-        if (ch.verified) marks += ctx.icon(R.drawable.ic_check, s.primary, 16).apply { translationY = -ctx.dpf(3f) }
+        if (ch.verified) marks += OfficialBadge(ctx).apply { layoutParams = LinearLayout.LayoutParams(ctx.dp(16), ctx.dp(16)); translationY = -ctx.dpf(3f) }
         if (ch.muted) marks += ctx.icon(R.drawable.ic_notifications_off, s.onSurfaceVariant, 16).apply { translationY = -ctx.dpf(3f) }
         val titleLine = TitleRow(ctx, title, marks, ctx.dp(4)).apply { minimumHeight = ctx.dp(24) }
         middle.addView(titleLine, LinearLayout.LayoutParams(MATCH, WRAP))

@@ -233,6 +233,7 @@ fun Context.infoRow(
     tint: Int,
     trailing: Int? = R.drawable.ic_content_copy,
     valueColor: Int = s.onSurface,
+    links: Boolean = false,
     onClick: (() -> Unit)? = null,
 ): LinearLayout {
     val row = row().apply {
@@ -245,7 +246,14 @@ fun Context.infoRow(
     }
     row.addView(IconBox.make(this, s, iconRes, tint, IconBox.ROW, IconBox.ICON))
     val texts = column()
-    texts.addView(text(value, Ty.bodyLarge, valueColor))
+    val valueView = text(value, Ty.bodyLarge, valueColor)
+    val host = this as? BaseActivity
+    if (links && host != null) {
+        valueView.text = RichText3.paragraph(s, value) { url -> LinkGuard.open(host, s, url) }
+        valueView.movementMethod = android.text.method.LinkMovementMethod.getInstance()
+        valueView.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+    }
+    texts.addView(valueView)
     if (label.isNotEmpty()) texts.addView(text(label, Ty.bodySmall, s.onSurfaceVariant))
     row.addView(texts, lp(0, WRAP, 1f).apply { marginStart = dp(16); marginEnd = dp(16) })
     if (trailing != null) row.addView(icon(trailing, s.onSurfaceVariant, 18))

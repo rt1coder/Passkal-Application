@@ -74,9 +74,7 @@ class ChannelInfoActivity : AppCompatActivity() {
         val nameRow = row().apply { gravity = Gravity.CENTER }
         nameRow.addView(text(ch.title, Ty.headlineSmallEmph, s.onSurface))
         if (ch.verified) {
-            nameRow.addView(icon(R.drawable.ic_check, s.primary, 20).apply {
-                (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
-            })
+            nameRow.addView(OfficialBadge(this), LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginStart = dp(4) })
         }
         col.addView(nameRow, lp(WRAP, WRAP).apply { topMargin = dp(16) })
         val sub = if (ch.subscribers == 1) Str.oneSubscriber else "${ch.subscribers} ${Str.subscribersSuffix}"
@@ -123,7 +121,7 @@ class ChannelInfoActivity : AppCompatActivity() {
             if (ch.isPublic) R.drawable.ic_public else R.drawable.ic_lock, s.secondary, trailing = null,
         )
         if (ch.about.isNotBlank()) {
-            rows += infoRow(s, ch.about, Str.bio, R.drawable.ic_notes, s.tertiary) { copy(ch.about) }
+            rows += infoRow(s, ch.about, Str.bio, R.drawable.ic_notes, s.tertiary, links = true) { copy(ch.about) }
         }
         val id = (-(1_000_000_000_000L + ch.id % 1_000_000_000L)).toString()
         rows += infoRow(s, id, Str.telegramId, R.drawable.ic_tag, s.primary) { copy(id) }

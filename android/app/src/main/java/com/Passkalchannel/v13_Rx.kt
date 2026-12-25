@@ -154,11 +154,16 @@ object Rx12 {
             want.remove(key)
             val d = r.data
             if (r.ok && d != null) {
-                post.rx = parse(d.optJSONObject("rx"))
-                post.myRx = d.optString("mine")
-                ch.version++
+                val newRx = parse(d.optJSONObject("rx"))
+                val newMine = d.optString("mine")
+                val same = post.rx == newRx && post.myRx == newMine
+                post.rx = newRx
+                post.myRx = newMine
                 Demo.save(app)
-                if (!act.isFinishing) onChange()
+                if (!same) {
+                    ch.version++
+                    if (!act.isFinishing) onChange()
+                }
             } else {
                 // Refused (owner switched it off) or no network: the server's real state, and a word why.
                 if (!act.isFinishing) act.note(if (r.error == "reaction_off") Tx6.rxNotAllowed else Cloud.message(r.error))
@@ -176,17 +181,18 @@ class RxChip(ctx: Context, s: Mg, chip: Rx12.Chip, pop: Boolean, onTap: () -> Un
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(ctx.dp(9), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+        setPadding(ctx.dp(7), ctx.dp(3), ctx.dp(10), ctx.dp(3))
         val anim = Rx12.animOf(chip.code)
         val emoji: View = if (anim != null) PkView(ctx, anim, loop = false) else TextView(ctx).apply {
             text = Rx12.emoji(chip.code)
-            style(MgType(17f, 20f, 400, 0f), s.onSurface)
+            style(MgType(15f, 18f, 400, 0f), s.onSurface)
             includeFontPadding = false
         }
-        addView(emoji, if (anim != null) LayoutParams(ctx.dp(22), ctx.dp(22)) else LayoutParams(WRAP, WRAP))
-        val count = ctx.text(Fmt6.count(chip.count), Ty.labelMedium, if (chip.chosen) s.accent else s.onSurfaceVariant, 1)
+        addView(emoji, if (anim != null) LayoutParams(ctx.dp(18), ctx.dp(18)) else LayoutParams(WRAP, WRAP))
+        val blue = 0xFF3390EC.toInt()
+        val count = ctx.text(Fmt6.count(chip.count), MgType(13f, 16f, 600, 0f), if (chip.chosen) android.graphics.Color.WHITE else blue, 1)
         addView(count, LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dp(5) })
-        val bg = if (chip.chosen) alpha(s.accent, 0.20f) else s.surfaceContainerHighest
+        val bg = if (chip.chosen) blue else alpha(blue, 0.18f)
         background = rippleRound(s.onSurface, ctx.dpf(14f), bg)
         isClickable = true
         contentDescription = Rx12.emoji(chip.code) + " " + chip.count
@@ -412,14 +418,24 @@ class RxSettingsSheet(private val a: V3Activity, private val ch: Channel, privat
     private fun save() {
         if (mode == "some" && picked.isEmpty()) return a.note(Tx6.rxPickOne)
         val list = if (mode == "some") picked.toList() else emptyList()
-        Cloud.setReactions(a, ch, mode, list) { err ->
-            if (a.isFinishing) return@setReactions
-            if (err == null) {
-                a.note(Tx6.rxSaved)
-                close()
-                onSaved()
-            } else {
+        val oldMode = ch.rxMode
+        val oldList = ch.rxList
+        ch.rxMode = mode
+        ch.rxList = list
+        ch.version++
+        Demo.save(a)
+        a.note(Tx6.rxSaved)
+        close()
+        onSaved()
+        val app = a.applicationContext
+        Cloud.setReactions(app, ch, mode, list) { err ->
+            if (err != null) {
+                ch.rxMode = oldMode
+                ch.rxList = oldList
+                ch.version++
+                Demo.save(app)
                 a.errorNote(Cloud.message(err))
+                onSaved()
             }
         }
     }
@@ -544,7 +560,34 @@ class EmojiPanel(private val act: V3Activity, private val s: Mg, private val onE
         tabs.setPadding(act.dp(4), act.dp(2), act.dp(4), act.dp(2))
         strip.addView(tabs)
         bar.addView(strip, lp(0, WRAP, 1f))
-        if (only == null) bar.addView(act.iconButton(R.drawable.ic_backspace, s.onSurfaceVariant, Txt.delete) { onDelete() }, lp(act.dp(44), act.dp(40)))
+        if (only == null) {
+            val back = act.iconButton(R.drawable.ic_backspace, s.onSurfaceVariant, Txt.delete) { }
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            val repeat = object : Runnable {
+                var gap = 90L
+                override fun run() {
+                    onDelete()
+                    gap = (gap * 0.92f).toLong().coerceAtLeast(35L)
+                    handler.postDelayed(this, gap)
+                }
+            }
+            back.setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        v.isPressed = true
+                        onDelete()
+                        repeat.gap = 90L
+                        handler.postDelayed(repeat, 320L)
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                        v.isPressed = false
+                        handler.removeCallbacks(repeat)
+                    }
+                }
+                true
+            }
+            bar.addView(back, lp(act.dp(44), act.dp(40)))
+        }
         addView(bar, lp(MATCH, WRAP))
         addView(View(act).apply { setBackgroundColor(alpha(s.outline, 0.3f)) }, lp(MATCH, 1))
         addView(scroll, lp(MATCH, 0, 1f))

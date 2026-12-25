@@ -17,8 +17,8 @@ android {
         applicationId 'com.Passkalchannel'
         minSdk 23
         targetSdk 34
-        versionCode 40
-        versionName '38'
+        versionCode 66
+        versionName '66'
         multiDexEnabled true
     }
 
@@ -125,6 +125,8 @@ dependencies {
     implementation 'com.airbnb.android:lottie:6.4.1'
     implementation 'io.github.webrtc-sdk:android:144.7559.05'
     implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    // v48 QR scanning: ZXing core 3.5.4 (github.com/zxing/zxing, Maven Central com.google.zxing:core, Apache-2.0)
+    implementation 'com.google.zxing:core:3.5.4'
     // v34 camera: CameraX 1.6.0 (Google, developer.android.com/jetpack/androidx/releases/camera, stable 2026-03-25)
     implementation 'androidx.camera:camera-core:1.6.0'
     implementation 'androidx.camera:camera-camera2:1.6.0'

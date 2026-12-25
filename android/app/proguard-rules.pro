@@ -47,3 +47,4 @@
 -keep class * extends android.content.BroadcastReceiver
 -keep class * extends android.content.ContentProvider
 -keep class * extends android.app.Application
+-keep class com.Passkalchannel.MlsNative { *; }

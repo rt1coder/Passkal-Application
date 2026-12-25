@@ -39,7 +39,7 @@ object PendingLink {
         PostLinks.code(uri.toString())?.let { return "p:$it" }
         val raw = when (uri.scheme?.lowercase(Locale.US)) {
             "passkal" -> if (uri.host.equals("c", true)) uri.path.orEmpty().trim('/') else null
-            "https", "http" -> if (uri.host.equals("passkalcom.web.app", true) && uri.path.orEmpty().startsWith("/c/")) uri.path!!.removePrefix("/c/").trim('/') else null
+            "https", "http" -> if ((uri.host.equals("passkal.cc.cd", true) || uri.host.equals("passkalcom.web.app", true)) && uri.path.orEmpty().startsWith("/c/")) uri.path!!.removePrefix("/c/").trim('/') else null
             else -> null
         } ?: return null
         val p = android.net.Uri.decode(raw).removePrefix("@")

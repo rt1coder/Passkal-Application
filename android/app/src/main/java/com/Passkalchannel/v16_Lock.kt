@@ -283,6 +283,12 @@ object LockGate {
 
     private fun decor(a: Activity): FrameLayout? = a.window?.decorView as? FrameLayout
     private val secureBefore = java.util.WeakHashMap<Activity, Boolean>()
+    private val softBefore = java.util.WeakHashMap<Activity, Int>()
+
+    private fun restoreSoft(a: BaseActivity) {
+        val m = softBefore.remove(a) ?: return
+        a.window?.setSoftInputMode(m)
+    }
 
     private fun show(a: BaseActivity) {
         if (a.isFinishing) return
@@ -293,15 +299,29 @@ object LockGate {
         // No screenshots or recents preview of the lock screen (put back as it was when it opens).
         val w = a.window
         val had = w != null && (w.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0
-        w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        // v44: unless "Block screenshots" is off in settings (then the lock screen is like the rest).
+        if (ShotGuard.all(a)) w?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         secureBefore[a] = had
-        d.addView(LockScreen(a), FrameLayout.LayoutParams(MATCH, MATCH))
+        // The keyboard never shows over (or squeezes) the lock: it is hidden, and held hidden until the lock opens.
+        if (w != null) {
+            if (!softBefore.containsKey(a)) softBefore[a] = w.attributes.softInputMode
+            w.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        }
+        try {
+            a.currentFocus?.clearFocus()
+            (a.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)?.hideSoftInputFromWindow(d.windowToken, 0)
+        } catch (e: Throwable) {}
+        val ls = LockScreen(a)
+        d.addView(ls, FrameLayout.LayoutParams(MATCH, MATCH))
+        ls.isFocusableInTouchMode = true
+        ls.requestFocus()
     }
 
     private fun hide(a: BaseActivity, animate: Boolean) {
         val d = decor(a) ?: return
         val v = d.findViewWithTag<View>(LockScreen.TAG) ?: return
         if (secureBefore.remove(a) == false) a.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        restoreSoft(a)
         if (!animate) return d.removeView(v)
         val sk = Skeleton.list(a, a.s)
         sk.tag = "passkal_unlock_skeleton"
@@ -334,9 +354,13 @@ class PinPad(ctx: Context, private val s: Mg, private val onDone: (String) -> Un
     private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; textSize = ctx.dpf(28f); isFakeBoldText = false }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = ctx.dpf(2f); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
-    private val key = ctx.dpf(72f)
-    private val gap = ctx.dpf(20f)
-    private val dotsH = ctx.dpf(56f)
+    // v36: the keypad shrinks to fit the free height (small phones, big fonts, the red notice card), so "0" is never cut off.
+    private val baseKey = ctx.dpf(72f)
+    private val baseGap = ctx.dpf(20f)
+    private val baseDots = ctx.dpf(56f)
+    private var key = baseKey
+    private var gap = baseGap
+    private var dotsH = baseDots
     private var pressed = -1
     private val r = RectF()
 
@@ -347,9 +371,18 @@ class PinPad(ctx: Context, private val s: Mg, private val onDone: (String) -> Un
     }
 
     override fun onMeasure(w: Int, h: Int) {
-        val width = (key * 3 + gap * 2).toInt()
-        val height = (dotsH + key * 4 + gap * 3).toInt()
-        setMeasuredDimension(width, height)
+        val natural = baseDots + baseKey * 4 + baseGap * 3
+        var sc = 1f
+        if (MeasureSpec.getMode(h) != MeasureSpec.UNSPECIFIED) {
+            // Free height minus a small breathing gap (the system bars are already left out by the screen holding the pad).
+            val avail = MeasureSpec.getSize(h) - context.dpf(12f)
+            if (avail > 0f) sc = (avail / natural).coerceIn(0.4f, 1f)
+        }
+        key = baseKey * sc
+        gap = baseGap * sc
+        dotsH = baseDots * sc
+        numPaint.textSize = context.dpf(28f) * sc
+        setMeasuredDimension((key * 3 + gap * 2).toInt(), (dotsH + key * 4 + gap * 3).toInt())
     }
 
     private fun keyRect(i: Int): RectF {
@@ -464,7 +497,11 @@ class PinPad(ctx: Context, private val s: Mg, private val onDone: (String) -> Un
  * ====================================================================================== */
 
 class LockScreen(private val a: BaseActivity) : FrameLayout(a) {
-    companion object { const val TAG = "passkal_lock_screen" }
+    companion object {
+        const val TAG = "passkal_lock_screen"
+        /** Classic padlock (Material "lock", 24x24 fill path), drawn plain on the lock screen. */
+        const val PADLOCK = "M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM9,6c0,-1.66 1.34,-3 3,-3s3,1.34 3,3v2H9V6zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z"
+    }
     private val s = a.s
     private val title = a.text(Tx6.lockEnter, Ty.titleLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }
     private val note = a.text("", Ty.bodyMedium, s.onSurfaceVariant, 2).apply { gravity = Gravity.CENTER }
@@ -474,16 +511,30 @@ class LockScreen(private val a: BaseActivity) : FrameLayout(a) {
     private val main = Handler(Looper.getMainLooper())
     private var busy = false
 
+    // v36: this screen is added to the window itself, so it runs under the status bar and the navigation bar.
+    // Pad it by exactly the part of those bars that overlaps it, so the logo (top) and the 0 key (bottom) are never hidden.
+    private fun keepOutOfBars() {
+        if (android.os.Build.VERSION.SDK_INT < 23 || width <= 0 || height <= 0) return
+        val w = rootWindowInsets ?: return
+        val loc = IntArray(2)
+        getLocationInWindow(loc)
+        val top = (w.systemWindowInsetTop - loc[1]).coerceAtLeast(0)
+        val bottom = (w.systemWindowInsetBottom - (rootView.height - (loc[1] + height))).coerceAtLeast(0)
+        if (paddingTop != top || paddingBottom != bottom) setPadding(0, top, 0, bottom)
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        if (changed) post { keepOutOfBars() }
+    }
+
     init {
         tag = TAG
         setBackgroundColor(s.surface)
         isClickable = true
         isFocusable = true
-        val glyph = LockGlyph(a, s.accent).apply { closed = 1f }
-        body.addView(FrameLayout(a).apply {
-            background = rounded(alpha(s.accent, 0.16f), a.dpf(19f))
-            addView(glyph, flp(a.dp(30), a.dp(30), Gravity.CENTER))
-        }, lp(a.dp(64), a.dp(64)))
+        // v36: a classic padlock, plain (no tinted box), in the theme's accent colour.
+        body.addView(SvgIcon(a, PADLOCK, s.accent), lp(a.dp(44), a.dp(44)))
         body.addView(a.text("2F key", Ty.labelLarge, s.accent, 1), lp(WRAP, WRAP).apply { topMargin = a.dp(12) })
         // Just signed in on this phone: say why there's a code (red, above the keypad).
         if (LockState.loginNotice(a)) {
@@ -862,6 +913,13 @@ class OfficialBadge(ctx: Context) : View(ctx) {
     private var spin = 0f
     private var tick = 1f
     private val path = Path()
+
+    /** Other colours (over a picture: a white seal with a black check). */
+    fun tint(fillColor: Int, checkColor: Int) {
+        fill.color = fillColor
+        check.color = checkColor
+        invalidate()
+    }
 
     /** Turns once and draws its check (the profile); elsewhere it stays still. */
     fun play() {

@@ -376,6 +376,8 @@ object RoomText {
         "wrong_pass" -> String.format(Locale.US, Tx6.roomWrongPass, data?.optInt("left") ?: 0)
         "pass_blocked" -> String.format(Locale.US, Tx6.roomPassBlocked, timeOf(data?.optLong("until") ?: 0L))
         "room_kicked" -> String.format(Locale.US, Tx6.roomKickedUntil, timeOf(data?.optLong("until") ?: 0L))
+        "in_call" -> Tx48.callBusyText
+        "recording" -> Tx48.recBusyText
         "room_full" -> Tx6.roomFull
         "rooms_off" -> Tx6.roomOff
         "rooms_quota" -> Tx6.roomQuota
@@ -452,6 +454,14 @@ class RoomBar(private val act: V3Activity, private val ch: Channel) : FrameLayou
         badge.visibility = View.GONE
         addView(badge, flp(WRAP, act.dp(16), Gravity.TOP or Gravity.END).apply { topMargin = act.dp(2); marginEnd = act.dp(1) })
         RoomEngine.listen(onEvent)
+        // The list already asked: the button is drawn from that copy, the real answer follows.
+        RoomWarm.get(ch.id)?.let { w ->
+            enabled = w.enabled
+            live = w.live
+            host = w.host
+            liveType = w.type
+            draw(w.count)
+        }
     }
 
     private fun refreshSoon() {
@@ -465,6 +475,7 @@ class RoomBar(private val act: V3Activity, private val ch: Channel) : FrameLayou
         Api.call(act, "POST", "/v1/rooms/status", JSONObject().put("channel", ch.id)) { r ->
             val d = r.data ?: return@call
             if (!r.ok) return@call
+            RoomWarm.put(ch.id, d)
             enabled = d.optBoolean("enabled")
             live = d.optBoolean("live")
             host = d.optBoolean("host")
@@ -568,6 +579,7 @@ class RoomBar(private val act: V3Activity, private val ch: Channel) : FrameLayou
         val inHere = RoomEngine.active && RoomEngine.ch == ch.id
         if (inHere) return RoomSheet(act, ch).show()
         if (!enabled) return
+        if (CallGuard.blocked(act, ch.id)) return
         RoomEngine.prewarm(act)
         if (live) {
             if (liveType == "pass" && !host) return RoomPassSheet(act, ch) { RoomSheet(act, ch).show() }.show()
@@ -606,8 +618,9 @@ class RoomBar(private val act: V3Activity, private val ch: Channel) : FrameLayou
  * Opening a room (owner): one button in two parts, a normal call or a private call with a password
  * ====================================================================================== */
 
-class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, private val opened: () -> Unit) : MgSheet(a) {
+class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, private val opened: () -> Unit) : MgSheet(a, 1f) {
     private var pass = false
+    private var asChannel = false
 
     init {
         RoomEngine.prewarm(a)
@@ -616,6 +629,21 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
         col.addView(a.text(ch.title, Ty.bodyMedium, s.onSurfaceVariant, 1), lp(WRAP, WRAP).apply { bottomMargin = a.dp(14) })
         val titleIn = field(Tx6.roomTitleHint, InputType.TYPE_CLASS_TEXT, 60)
         col.addView(titleIn, lp(MATCH, a.dp(52)))
+        col.addView(a.text(Tx48.callAsTitle, Ty.titleSmall, s.onSurface, 1), lp(MATCH, WRAP).apply { topMargin = a.dp(16) })
+        val chCard = idCard(Tx48.callAsChannel, ch.title, ch.photoPath, ch.photoKey)
+        val meCard = idCard(Tx48.callAsMe, Session.displayName(a), ProfileStore.photo(a), ProfileStore.photoKey(a))
+        val idRow = a.row()
+        idRow.addView(chCard, lp(0, WRAP, 1f))
+        idRow.addView(meCard, lp(0, WRAP, 1f).apply { marginStart = a.dp(8) })
+        col.addView(idRow, lp(MATCH, WRAP).apply { topMargin = a.dp(8) })
+        fun pickId(c: Boolean) {
+            asChannel = c
+            markId(chCard, c)
+            markId(meCard, !c)
+        }
+        chCard.setOnClickListener { pickId(true) }
+        meCard.setOnClickListener { pickId(false) }
+        pickId(false)
         // One button, two parts: a normal call, or a private call with a password.
         val seg = a.row().apply {
             background = rounded(s.surfaceContainerHigh, a.dpf(24f))
@@ -675,6 +703,7 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
         }
         go = PrimaryButton(a, s, Tx6.roomStart) {
             val body = JSONObject().put("type", if (pass) "pass" else "open").put("title", titleIn.text.toString().trim())
+                .put("as", if (asChannel) "channel" else "me")
             if (pass) {
                 val p = boxes.text
                 if (!Regex("^[1-9]{4,8}$").matches(p)) {
@@ -685,6 +714,7 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
                 // How many may join isn't asked any more: the server's own limit for private calls applies.
                 body.put("pass", p).put("cap", 49)
             }
+            if (CallGuard.blocked(a, ch.id)) return@PrimaryButton
             go.isEnabled = false
             a.withPermission(android.Manifest.permission.RECORD_AUDIO) { _ ->
                 RoomEngine.create(a, ch, body) { e, d ->
@@ -704,7 +734,8 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
         openPart.setOnClickListener { pick(false) }
         passPart.setOnClickListener { pick(true) }
         col.addView(go, lp(MATCH, a.dp(52)).apply { topMargin = a.dp(14) })
-        content.addView(col, flp(MATCH, WRAP))
+        // v42: the whole screen, scrolling (the keyboard or a big font never cuts it).
+        content.addView(android.widget.ScrollView(a).apply { isFillViewport = true; addView(col, android.widget.FrameLayout.LayoutParams(MATCH, WRAP)) }, flp(MATCH, MATCH))
         pick(false)
     }
 
@@ -716,6 +747,22 @@ class RoomCreateSheet(private val a: V3Activity, private val ch: Channel, privat
         addView(SvgIcon(a, icon, s.onSurfaceVariant), lp(a.dp(22), a.dp(22)))
         addView(a.text(title, Ty.labelLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = a.dp(4) })
         addView(a.text(sub, Ty.labelSmall, s.onSurfaceVariant, 2).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = a.dp(2) })
+    }
+
+    private fun idCard(label: String, name: String, path: String?, key: String): LinearLayout = a.column().apply {
+        gravity = Gravity.CENTER
+        isClickable = true
+        setPadding(a.dp(8), a.dp(12), a.dp(8), a.dp(12))
+        val pic = AvatarView(a, name.ifEmpty { "?" }, 44, path)
+        addView(pic, lp(a.dp(44), a.dp(44)))
+        if (key.isNotEmpty()) RoomPics.into(a, key, pic)
+        addView(a.text(label, Ty.labelSmall, s.onSurfaceVariant, 1).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = a.dp(6) })
+        addView(a.text(name, Ty.labelLarge, s.onSurface, 1).apply { gravity = Gravity.CENTER }, lp(MATCH, WRAP).apply { topMargin = a.dp(2) })
+    }
+
+    private fun markId(v: LinearLayout, on: Boolean) {
+        v.background = if (on) rounded(alpha(s.accent, 0.18f), a.dpf(20f)) else ripple(s.onSurface, rounded(s.surfaceContainerHigh, a.dpf(20f)), rounded(Color.WHITE, a.dpf(20f)))
+        (v.getChildAt(2) as? TextView)?.setTextColor(if (on) s.accent else s.onSurface)
     }
 
     private fun mark(v: LinearLayout, on: Boolean) {
@@ -814,11 +861,11 @@ class PinBoxes(private val a: V3Activity, private val s: Mg, private val maxLen:
  * The password, before joining (simple; not the app lock's screen)
  * ====================================================================================== */
 
-class RoomPassSheet(private val a: V3Activity, private val ch: Channel, private val joined: () -> Unit) : MgSheet(a) {
+class RoomPassSheet(private val a: V3Activity, private val ch: Channel, private val joined: () -> Unit) : MgSheet(a, 1f) {
     init {
         RoomEngine.prewarm(a)
         val col = a.column().apply {
-            gravity = Gravity.CENTER_HORIZONTAL
+            gravity = Gravity.CENTER
             setPadding(a.dp(20), 0, a.dp(20), a.dp(20))
         }
         val badge = FrameLayout(a).apply { background = rounded(alpha(s.accent, 0.16f), a.dpf(17f)) }
@@ -849,7 +896,8 @@ class RoomPassSheet(private val a: V3Activity, private val ch: Channel, private 
             }
         }
         col.addView(go, lp(MATCH, a.dp(52)).apply { topMargin = a.dp(14) })
-        content.addView(col, flp(MATCH, WRAP))
+        // v42: the whole screen, scrolling (the keyboard or a big font never cuts it).
+        content.addView(android.widget.ScrollView(a).apply { isFillViewport = true; addView(col, android.widget.FrameLayout.LayoutParams(MATCH, WRAP)) }, flp(MATCH, MATCH))
         boxes.post { boxes.focus() }
     }
 }
@@ -895,6 +943,8 @@ class RoomFace(private val a: V3Activity, sizeDp: Int) : FrameLayout(a) {
     private val handM = android.graphics.Matrix()
     private val handOut = android.graphics.Path()
     private val path = Path()
+    private val blobPath = Path()
+    private val pts = FloatArray(18)
     private val m = Matrix()
     private val sm = Matrix()
     // The reaction fills the whole circle (sharp, nothing dimmed behind it); Passkal's own emojis move.
@@ -1091,16 +1141,14 @@ class RoomFace(private val a: V3Activity, sizeDp: Int) : FrameLayout(a) {
         val r = radius
         if (vacant) return glass(c, cx, cy, r, true)
         if (reacting) return
-        // Talking: a soft glow and two waves going out.
+        // Talking (v46): a soft living shape that swells with the voice, and one wave going out.
         if (level > 0f) {
-            fill.color = alpha(s.accent, 0.18f * level)
-            c.drawCircle(cx, cy, r + 5f * d * level, fill)
-            line.strokeWidth = 2f * d
-            for (k in 0 until 2) {
-                val ph = (phase + k * 0.5f) % 1f
-                line.color = alpha(s.accent, (1f - ph) * 0.75f * level)
-                c.drawCircle(cx, cy, r + 2f * d + ph * 9f * d, line)
-            }
+            val k = minOf(1f, r / (27f * d))
+            wobble(c, cx, cy, r + (2.5f + 3.5f * level) * d * k, (1.2f + 2.6f * level) * d * k, 0f, alpha(s.accent, 0.10f + 0.12f * level))
+            wobble(c, cx, cy, r + (1f + 2f * level) * d * k, (0.8f + 1.8f * level) * d * k, 1.9f, alpha(s.accent, 0.16f + 0.18f * level))
+            line.strokeWidth = 1.6f * d
+            line.color = alpha(s.accent, (1f - phase) * 0.6f * level)
+            c.drawCircle(cx, cy, r + 2f * d + phase * 8f * d * k, line)
         }
         // Just sat down: one ring bursts out.
         if (pop < 1f) {
@@ -1134,6 +1182,31 @@ class RoomFace(private val a: V3Activity, sizeDp: Int) : FrameLayout(a) {
         c.drawCircle(cx, cy, r - line.strokeWidth / 2f, line)
         if (music) record(c, cx, cy, r)
         if (badge != NONE) drawBadge(c, cx, cy, r)
+    }
+
+    /**
+     * A closed, gently moving outline around the face (v46). Nine points sit on a circle of [base] and
+     * each one breathes out by up to [amp] at its own pace; smooth curves join their midpoints. The
+     * paces are whole turns of [phase], so the loop never jumps.
+     */
+    private fun wobble(c: Canvas, cx: Float, cy: Float, base: Float, amp: Float, seed: Float, color: Int) {
+        val n = 9
+        val tp = phase * 2f * PI.toFloat()
+        for (i in 0 until n) {
+            val ang = i * 2f * PI.toFloat() / n + seed
+            val rr = base + amp * (0.5f + 0.5f * sin(tp * (1 + i % 3) + i * 1.7f + seed))
+            pts[i * 2] = cx + rr * cos(ang)
+            pts[i * 2 + 1] = cy + rr * sin(ang)
+        }
+        blobPath.reset()
+        blobPath.moveTo((pts[(n - 1) * 2] + pts[0]) / 2f, (pts[(n - 1) * 2 + 1] + pts[1]) / 2f)
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            blobPath.quadTo(pts[i * 2], pts[i * 2 + 1], (pts[i * 2] + pts[j * 2]) / 2f, (pts[i * 2 + 1] + pts[j * 2 + 1]) / 2f)
+        }
+        blobPath.close()
+        fill.color = color
+        c.drawPath(blobPath, fill)
     }
 
     /** Frosted glass: see-through fill, a glossy top, a hairline edge, and the mic or lock. */
@@ -1281,6 +1354,7 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
     // YouTube sits here, where the mics start; the mics move down a little and get smaller.
     private val ytStage = YtStage(a).apply { visibility = View.GONE }
     private var seatGrid: View? = null
+    private var skeleton: View? = null
     private val checkBar = a.row()
     private val checkText = a.text("", Ty.bodyMedium, s.onSurface, 2)
     private val big = FrameLayout(a)
@@ -1314,6 +1388,7 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
 
     private val ready: Boolean get() = RoomEngine.active && RoomEngine.ch == ch.id && RoomEngine.connected && RoomEngine.me.isNotEmpty()
     private val ytBtn = FrameLayout(a)
+    private val ytLock = SvgIcon(a, Icons20.LOCK, s.onSurface)
 
     /** With a video on the stage the 10 mics shrink a little (same look) so the whole room still fits. */
     private fun compactSeats(on: Boolean) {
@@ -1328,8 +1403,10 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
     }
 
     private fun drawYt() {
-        ytBtn.visibility = if (ready && RoomEngine.isHost) View.VISIBLE else View.GONE
-        ytBtn.alpha = if (YtRoom.open) 1f else 0.85f
+        ytBtn.visibility = if (ready && RoomEngine.ytButton) View.VISIBLE else View.GONE
+        val locked = RoomEngine.ytLocked
+        ytLock.visibility = if (locked) View.VISIBLE else View.GONE
+        ytBtn.alpha = if (locked) 0.4f else if (YtRoom.open) 1f else 0.85f
         ytBtn.scaleX = if (YtRoom.open) 1.08f else 1f
         ytBtn.scaleY = ytBtn.scaleX
     }
@@ -1432,6 +1509,18 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
             }
             grid.addView(row, lp(MATCH, WRAP).apply { topMargin = if (r == 1) a.dp(8) else 0 })
         }
+        val skel = a.column().apply { setPadding(0, a.dp(12), 0, a.dp(4)) }
+        for (r in 0 until 2) {
+            val sr = a.row().apply { gravity = Gravity.CENTER }
+            for (k in 0 until 5) {
+                val cell = a.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+                cell.addView(Skeleton.circle(a, s, a.dp(54)))
+                sr.addView(cell, lp(0, a.dp(74), 1f))
+            }
+            skel.addView(sr, lp(MATCH, WRAP).apply { topMargin = if (r == 1) a.dp(8) else 0 })
+        }
+        skeleton = skel
+        col.addView(skel)
         col.addView(grid)
         // Hands (host) and listeners (on glass)
         col.addView(handsBox, lp(MATCH, WRAP))
@@ -1490,7 +1579,12 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
         ytBtn.isClickable = true
         ytBtn.contentDescription = Tx6.ytTitle
         ytBtn.addView(YtIcon(a), flp(a.dp(26), a.dp(26), Gravity.CENTER))
+        ytBtn.addView(ytLock, flp(a.dp(14), a.dp(14), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, a.dp(4), a.dp(4)) })
         ytBtn.setOnClickListener {
+            if (RoomEngine.ytLocked) {
+                a.note(Tx48.ytLockedNote)
+                return@setOnClickListener
+            }
             val place = YtRoom.decor(a)
             val f = dialog.window?.decorView as? FrameLayout ?: place ?: return@setOnClickListener
             YtRoom.toggle(a, f)
@@ -1531,6 +1625,8 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
     private fun event(ev: String, m: JSONObject) {
         when (ev) {
             "snap", "state" -> drawAll()
+            "ytctl" -> drawYt()
+            "ytbusy" -> MgDialog.show(a, s, Tx48.ytBusyTitle, Tx48.ytBusyBody, Tx48.ytContinue, Txt.cancel) { RoomEngine.ytForce() }
             "people" -> { drawListeners(); drawCount() }
             "levels" -> drawLevels()
             "mic" -> drawBig()
@@ -1593,6 +1689,8 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
         titleText.text = if (ready && RoomEngine.type == "pass") SvgText.with(titleText, Icons20.LOCK, tt, after = true) else tt
         endBtn.text = if (ready && RoomEngine.isHost) Tx6.roomEnd else Tx6.roomLeave
         status.visibility = if (ready) View.GONE else View.VISIBLE
+        skeleton?.visibility = if (ready) View.GONE else View.VISIBLE
+        seatGrid?.visibility = if (ready) View.VISIBLE else View.GONE
         drawSeats()
         drawHands()
         drawListeners()
@@ -1748,6 +1846,18 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
             loudest = maxOf(loudest, v)
             seatViews.getOrNull(i)?.level(v)
             seatLabels.getOrNull(i)?.let { lab -> if (st.uid != null) lab.setTextColor(if (v > 0.04f) s.accent else s.onSurface) }
+            // v46: screen readers hear who sits here and whether they talk (changed only when it flips).
+            seatViews.getOrNull(i)?.let { f ->
+                val desc = if (st.uid == null) null else {
+                    val who = seatLabels.getOrNull(i)?.text?.toString().orEmpty()
+                    who + ", " + when {
+                        st.fm || !st.mic -> Tx46d.micOff
+                        v > 0.04f -> Tx46d.speaking
+                        else -> Tx46d.micOn
+                    }
+                }
+                if (f.contentDescription?.toString() != desc) f.contentDescription = desc
+            }
         }
         glow.level(loudest)
         // The big button glows and breathes with your own voice.
@@ -1765,17 +1875,25 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
             bigGlyph.visibility = View.VISIBLE
             val on = RoomEngine.micOn && !seat.fm
             bigGlyph.off = !on
-            big.background = if (on) oval(s.primary) else roomGlass(a, s, 34f, strong = true)
-            bigGlyph.color = if (on) s.onPrimary else s.onSurface
+            // v46: live = a lit gradient; off = glass; silenced by the host = glass with a red edge and red mic.
+            big.background = when {
+                on -> bigFill(s.primary)
+                seat.fm -> roomGlass(a, s, 34f, strong = true).apply { setStroke(a.dp(2), alpha(s.error, 0.75f)) }
+                else -> roomGlass(a, s, 34f, strong = true)
+            }
+            bigGlyph.color = if (on) s.onPrimary else if (seat.fm) s.error else s.onSurface
             bigLabel.text = if (seat.fm) Tx6.roomYouMuted else if (on) Tx6.roomMicOn else Tx6.roomMicOff
+            bigLabel.setTextColor(if (seat.fm) s.error else s.onSurface)
             key = "seat$on${seat.fm}"
         } else {
             bigGlyph.visibility = View.GONE
             hand.visibility = View.VISIBLE
-            big.background = if (RoomEngine.handUp) oval(alpha(s.accent, 0.3f)) else roomGlass(a, s, 34f, strong = true)
+            big.background = if (RoomEngine.handUp) bigFill(s.accent, 0.35f) else roomGlass(a, s, 34f, strong = true)
             bigLabel.text = if (RoomEngine.handUp) Tx6.roomHandDown else Tx6.roomSpeak
+            bigLabel.setTextColor(s.onSurface)
             key = "hand${RoomEngine.handUp}"
         }
+        big.contentDescription = bigLabel.text
         // A little bounce when it changes (mic on / off, hand up / down).
         if (lastBig.isNotEmpty() && key != lastBig) {
             big.scaleX = 0.85f
@@ -1784,6 +1902,12 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
         }
         lastBig = key
     }
+
+    /** The big button's lit face (v46): the colour turning slightly toward its neighbour hue, top-left to bottom-right. */
+    private fun bigFill(col: Int, k: Float = 1f): GradientDrawable = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR,
+        intArrayOf(alpha(blend8(col, Color.WHITE, 0.12f), k), alpha(roomHue(col, 26f), k))
+    ).apply { shape = GradientDrawable.OVAL }
 
     private fun bigTap() {
         if (!ready) return
@@ -1899,7 +2023,7 @@ class RoomSheet(private val a: V3Activity, private val ch: Channel) : MgSheet(a,
 }
 
 /** A person's sheet in the room: 12 reactions, and (host) speak / mute / back / kick 1 h / 24 h. */
-class RoomPersonSheet(private val a: V3Activity, private val uid: String, name: String) : MgSheet(a) {
+class RoomPersonSheet(private val a: V3Activity, private val uid: String, private val name: String) : MgSheet(a) {
     init {
         val col = a.column().apply { setPadding(a.dp(16), 0, a.dp(16), a.dp(16)) }
         col.addView(a.text(if (uid == RoomEngine.me) Tx6.roomYou else name, Ty.titleLarge, s.onSurface, 1), lp(MATCH, WRAP).apply { bottomMargin = a.dp(10) })
@@ -1918,6 +2042,8 @@ class RoomPersonSheet(private val a: V3Activity, private val uid: String, name: 
                 acts.add(SheetAction(if (seat.fm) Tx6.roomUnmute else Tx6.roomMute, R.drawable.ic_notifications_off) { RoomEngine.forceMute(uid, !seat.fm) })
                 acts.add(SheetAction(Tx6.roomDown, R.drawable.ic_arrow_back) { RoomEngine.down(uid) })
             }
+            if (RoomEngine.ytCtlUid == uid) acts.add(SheetAction(String.format(Locale.US, Tx48.ytWithdraw, name), R.drawable.ic_arrow_back) { RoomEngine.ytRevoke() })
+            else acts.add(SheetAction(String.format(Locale.US, Tx48.ytAllow, name), R.drawable.ic_check) { RoomEngine.ytGrant(uid) })
             // No removing from the room any more: a suspension from the mics (they can still listen).
             acts.add(SheetAction(Tx6.roomSuspend30, R.drawable.ic_block, danger = true) { RoomEngine.suspendMic(uid, true, 30) })
             acts.add(SheetAction(Tx6.roomSuspend2h, R.drawable.ic_block, danger = true) { RoomEngine.suspendMic(uid, true, 120) })
@@ -1949,7 +2075,7 @@ class RoomPersonSheet(private val a: V3Activity, private val uid: String, name: 
  */
 class RoomProfileSheet(private val a: V3Activity, ch: Channel, uid: String, name: String) : MgSheet(a) {
     init {
-        val owner = uid == RoomEngine.owner
+        val owner = uid == RoomEngine.owner && RoomEngine.hostAsChannel
         val col = a.column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(a.dp(24), a.dp(4), a.dp(24), a.dp(28))
@@ -1991,8 +2117,35 @@ class MicGlyph(ctx: Context, color: Int) : View(ctx) {
     var color = color
         set(v) { field = v; invalidate() }
     var off = false
-        set(v) { field = v; invalidate() }
+        set(v) {
+            if (field == v) return
+            field = v
+            slashAnim?.cancel()
+            slashAnim = null
+            val to = if (v) 1f else 0f
+            // v46: the line across the mic draws itself in (and wipes away) instead of jumping.
+            if (!isAttachedToWindow || width == 0) {
+                slash = to
+                invalidate()
+                return
+            }
+            slashAnim = ValueAnimator.ofFloat(slash, to).apply {
+                duration = 220
+                interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+                addUpdateListener { slash = it.animatedValue as Float; invalidate() }
+                start()
+            }
+        }
+    private var slash = 0f
+    private var slashAnim: ValueAnimator? = null
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+
+    override fun onDetachedFromWindow() {
+        slashAnim?.cancel()
+        slashAnim = null
+        slash = if (off) 1f else 0f
+        super.onDetachedFromWindow()
+    }
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
@@ -2008,7 +2161,11 @@ class MicGlyph(ctx: Context, color: Int) : View(ctx) {
         c.drawArc(ox + sz * 0.22f, oy + sz * 0.26f, ox + sz * 0.78f, oy + sz * 0.72f, 0f, 180f, false, p)
         c.drawLine(ox + sz * 0.5f, oy + sz * 0.72f, ox + sz * 0.5f, oy + sz * 0.88f, p)
         c.drawLine(ox + sz * 0.36f, oy + sz * 0.9f, ox + sz * 0.64f, oy + sz * 0.9f, p)
-        if (off) c.drawLine(ox + sz * 0.16f, oy + sz * 0.12f, ox + sz * 0.84f, oy + sz * 0.88f, p)
+        if (slash > 0.01f) {
+            val x0 = ox + sz * 0.16f
+            val y0 = oy + sz * 0.12f
+            c.drawLine(x0, y0, x0 + sz * 0.68f * slash, y0 + sz * 0.76f * slash, p)
+        }
     }
 }
 

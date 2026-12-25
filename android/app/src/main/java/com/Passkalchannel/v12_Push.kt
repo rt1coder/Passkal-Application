@@ -235,6 +235,8 @@ class PasskalFcmService : com.google.firebase.messaging.FirebaseMessagingService
         val n = m.getNotification() ?: return
         val c = m.getData()?.get("c")?.toLongOrNull() ?: 0L
         Push12.show(this, n.getTitle().orEmpty(), n.getBody().orEmpty(), c)
+        // v46: and the channel on the phone is brought up to date (a notice shows in the Passkal channel at once).
+        PushRefresh46.arrived(this, c)
     }
 }
 

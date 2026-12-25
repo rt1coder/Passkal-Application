@@ -289,6 +289,9 @@ object RoomEngine {
         private set
     var owner = ""
         private set
+    /** True when the host opened the call as the channel (its name and picture), false for the personal profile. */
+    var hostAsChannel = false
+        private set
     var type = "open"
         private set
     var title = ""
@@ -361,9 +364,32 @@ object RoomEngine {
     val isHost: Boolean get() = me.isNotEmpty() && me == owner
     var yt: JSONObject? = null
         private set
+    var ytCtlUid = ""
+        private set
+    var ytCtlName = ""
+        private set
+    /** Who has the YouTube controls: the owner, or the one person the owner handed them to. */
+    val ytControls: Boolean get() = me.isNotEmpty() && (me == owner || me == ytCtlUid)
+    /** Who sees the YouTube button: the owner always (to open the "handed over" sheet), and the holder. */
+    val ytButton: Boolean get() = me.isNotEmpty()
+    val ytLocked: Boolean get() = !ytControls
+    private var ytPending: JSONObject? = null
+    fun ytForce() {
+        val p = ytPending ?: return
+        ytPending = null
+        send(p.put("force", true))
+    }
+    fun ytGrant(uid: String) = send(JSONObject().put("t", "ytgrant").put("uid", uid))
+    fun ytRevoke() = send(JSONObject().put("t", "ytrevoke"))
+    private fun readYtCtl(uid: String, name: String) {
+        ytCtlUid = uid
+        ytCtlName = if (uid.isEmpty()) "" else name
+    }
 
     fun ytSend(act: String, v: String, at: Double, title: String) {
-        send(JSONObject().put("t", "yt").put("act", act).put("v", v).put("at", at).put("title", title.take(80)))
+        val o = JSONObject().put("t", "yt").put("act", act).put("v", v).put("at", at).put("title", title.take(80))
+        ytPending = if (act == "play" || act == "load") JSONObject(o.toString()) else null
+        send(o)
     }
     val mySeat: RoomSeat? get() = seats.firstOrNull { it.uid == me }
 
@@ -384,6 +410,8 @@ object RoomEngine {
 
     /** Opens a room (owner) on the server, then joins it. done(null) = in; else an error code. */
     fun create(ctx: Context, channel: Channel, body: JSONObject, done: (String?, JSONObject?) -> Unit) {
+        if (RecState48.on()) return done("recording", null)
+        if (active && ch != channel.id) return done("in_call", null)
         body.put("channel", channel.id)
         Api.call(ctx, "POST", "/v1/rooms/create", body) { r ->
             val t = r.data?.optString("ticket").orEmpty()
@@ -413,6 +441,8 @@ object RoomEngine {
     /** Joins a live room (password rooms: [password]). */
     fun join(ctx: Context, channel: Channel, password: String?, done: (String?, JSONObject?) -> Unit) {
         if (active && ch == channel.id && connected) return done(null, null)
+        if (RecState48.on()) return done("recording", null)
+        if (active && ch != channel.id) return done("in_call", null)
         // Asked a moment ago (tickets live 60 s): straight in.
         val e = early
         early = null
@@ -524,6 +554,7 @@ object RoomEngine {
             "snap" -> {
                 me = m.optString("me")
                 owner = m.optString("owner")
+                hostAsChannel = m.optInt("asch", 0) == 1
                 type = m.optString("type")
                 title = m.optString("title")
                 cap = m.optInt("cap")
@@ -541,6 +572,7 @@ object RoomEngine {
                 resumeMic = false
                 pullMissing()
                 yt = m.optJSONObject("yt")?.put("rx", android.os.SystemClock.elapsedRealtime())
+                readYtCtl(m.optJSONObject("ytctl")?.optString("uid").orEmpty(), m.optJSONObject("ytctl")?.optString("name").orEmpty())
                 main.post { YtHost.refresh() }
                 emit("snap", m)
             }
@@ -606,6 +638,12 @@ object RoomEngine {
                 if (System.currentTimeMillis() - lastSpeechAt < 300_000) alive() else emit("check", m)
             }
             "react", "say", "note" -> emit(m.optString("t"), m)
+            "ytbusy" -> emit("ytbusy", m)
+            "ytctl" -> {
+                readYtCtl(m.optString("uid"), m.optString("name"))
+                main.post { YtHost.refresh() }
+                emit("ytctl", m)
+            }
             "yt" -> {
                 m.put("rx", android.os.SystemClock.elapsedRealtime())
                 yt = m
@@ -738,6 +776,7 @@ object RoomEngine {
         Watch.crumb("room closed")
         Watch.room(false)
         yt = null
+        readYtCtl("", "")
         main.post { YtRoom.destroy() }
         val w = ws
         val was = ch
@@ -747,6 +786,7 @@ object RoomEngine {
         ch = 0L
         me = ""
         owner = ""
+        hostAsChannel = false
         seats = emptyList()
         hands.clear()
         people.clear()

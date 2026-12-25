@@ -22,6 +22,7 @@
 	<queries><intent><action android:name="com.huawei.hms.core.aidlservice" /></intent><intent><action android:name="com.huawei.hms.core" /></intent><package android:name="com.huawei.android.pushagent" /></queries>
 	<uses-permission android:name="com.Passkalchannel.permission.PUSH_PROVIDER" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 	<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
 	<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -74,6 +75,7 @@
     android:windowSoftInputMode="adjustResize" />
 
 <activity android:name=".V31AdminsActivity" android:exported="false" android:screenOrientation="portrait" />
+<activity android:name=".V48ActionsActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".V31AdminRightsActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".V33WebActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".V34CameraActivity" android:exported="false" android:screenOrientation="portrait" android:configChanges="keyboardHidden" />
@@ -248,6 +250,11 @@
     android:screenOrientation="portrait" />
     
     <service
+    android:name=".V48UploadService"
+    android:exported="false"
+    android:foregroundServiceType="dataSync" />
+
+    <service
     android:name=".V17RoomService"
     android:exported="false"
     android:foregroundServiceType="microphone|mediaPlayback" />
@@ -271,6 +278,8 @@
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="https" android:host="passkalcom.web.app" android:pathPrefix="/c/" />
         <data android:scheme="https" android:host="passkalcom.web.app" android:pathPrefix="/p/" />
+        <data android:scheme="https" android:host="passkal.cc.cd" android:pathPrefix="/c/" />
+        <data android:scheme="https" android:host="passkal.cc.cd" android:pathPrefix="/p/" />
     </intent-filter>
 </activity>
 

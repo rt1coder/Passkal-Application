@@ -506,6 +506,21 @@ class PkView(ctx: Context, val id: String, private val loop: Boolean) : View(ctx
 /** An animated emoji inside text (posts and the write box). The text keeps a normal emoji too. */
 class PkSpan(val id: String, val fallback: String) : ReplacementSpan() {
     private val box = RectF()
+    @Volatile var playing = false
+    @Volatile var t0 = 0L
+
+    /** Still by default; a tap makes it move once, then it stops. */
+    fun play(host: View) {
+        t0 = PkClock.now
+        playing = true
+        val tick = object : Runnable {
+            override fun run() {
+                host.invalidate()
+                if (playing) host.postOnAnimation(this)
+            }
+        }
+        host.postOnAnimation(tick)
+    }
 
     override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
         val size = (paint.textSize * 1.25f).toInt()
@@ -530,7 +545,8 @@ class PkSpan(val id: String, val fallback: String) : ReplacementSpan() {
         box.set(x, cy - size / 2f, x + size, cy + size / 2f)
         // A span has no context of its own: the app's is enough to read the pack.
         val ctx = PkSpanCtx.app ?: return
-        PkDraw.draw(canvas, ctx, id, box, animate = true)
+        if (playing && !PkDraw.stillPlaying(id, t0)) playing = false
+        PkDraw.draw(canvas, ctx, id, box, animate = playing, t0 = t0, once = true)
     }
 }
 
@@ -545,7 +561,23 @@ object PkSpanCtx {
     /** A TextView showing animated emoji: moves while on screen. */
     fun host(tv: TextView) {
         val t = tv.text
-        if (t is Spanned && t.getSpans(0, t.length, PkSpan::class.java).isNotEmpty()) PkClock.watch(tv)
+        if (t is Spanned && t.getSpans(0, t.length, PkSpan::class.java).isNotEmpty()) {
+            tv.setOnTouchListener { v, e ->
+                if (e.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                    val l = tv.layout
+                    val sp = tv.text as? Spanned
+                    if (l != null && sp != null) {
+                        val x = (e.x - tv.totalPaddingLeft + tv.scrollX).toInt()
+                        val y = (e.y - tv.totalPaddingTop + tv.scrollY).toInt()
+                        val line = l.getLineForVertical(y)
+                        val off = l.getOffsetForHorizontal(line, x.toFloat())
+                        val hit = sp.getSpans((off - 1).coerceAtLeast(0), (off + 1).coerceAtMost(sp.length), PkSpan::class.java)
+                        hit.firstOrNull()?.play(tv)
+                    }
+                }
+                false
+            }
+        }
     }
 
     /**
@@ -761,7 +793,7 @@ class MixGrid(
         val bottom = clip.bottom + cellPx / 2
         val fm = emojiPaint.fontMetrics
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
-        val animate = PkClock.now > stillUntil
+        val animate = false
         heads.forEach { h ->
             if (h.y < top || h.y > bottom) return@forEach
             val base = h.y + headPx - context.dpf(10f)
@@ -789,7 +821,7 @@ class MixGrid(
             if (anim != null) {
                 val half = r.height() * 0.36f
                 inner.set(cx - half, cy - half, cx + half, cy + half)
-                PkDraw.draw(canvas, context, anim, inner, animate)
+                PkDraw.draw(canvas, context, anim, inner, c === pressed || c === popCell)
             } else {
                 canvas.drawText(Rx12.glyph(c.key), cx, cy - (fm.ascent + fm.descent) / 2f, emojiPaint)
             }

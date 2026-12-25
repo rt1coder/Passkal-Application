@@ -13,7 +13,7 @@ import android.os.Handler
 import android.os.Looper
 
 object UpdateGate {
-    const val SITE = "https://passkalcom.web.app/download"
+    const val SITE = "https://passkal.cc.cd/download"
 
     @Volatile private var code = -1L
     @Volatile var required = false

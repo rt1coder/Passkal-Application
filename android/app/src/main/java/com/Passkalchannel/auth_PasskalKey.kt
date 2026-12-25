@@ -76,14 +76,20 @@ class RemoteKeySource(private val ctx: Context) : PasskalKeySource {
 
     override fun create(firstName: String, lastName: String, done: (key: String?, error: String?) -> Unit) {
         val body = JSONObject().put("first_name", firstName).put("last_name", lastName).put("device", device())
-        Api.call(ctx, "POST", "/v1/accounts", body, auth = false) { r ->
-            val d = r.data
-            if (r.ok && d != null && PasskalKey.isValid(d.optString("key"))) {
-                keep(d)
-                done(d.optString("key"), null)
-            } else {
-                // A banned phone can't start over: the server says "banned_device".
-                done(null, Tx6.serverError(r.error))
+        // v44: the ticket from the e-mailed code (one Gmail = one account).
+        if (SignupMail.ticket.isNotEmpty()) body.put("email_ticket", SignupMail.ticket)
+        // v45: what the phone says about itself (the server refuses virtual phones with "virtual_device").
+        DeviceProbe45.get(ctx) { dev ->
+            body.put("dev", dev)
+            Api.call(ctx, "POST", "/v1/accounts", body, auth = false) { r ->
+                val d = r.data
+                if (r.ok && d != null && PasskalKey.isValid(d.optString("key"))) {
+                    keep(d)
+                    done(d.optString("key"), null)
+                } else {
+                    // A banned phone can't start over: the server says "banned_device".
+                    done(null, if (r.error == "email_required" || r.error == "email_used") Tx44.error(r.error) else Tx6.serverError(r.error))
+                }
             }
         }
     }
