@@ -41,7 +41,8 @@ object DmButton {
             isClickable = true
             contentDescription = Tx35.dmButton
             setPadding(a.dp(4), 0, a.dp(8), 0)
-            visibility = if (ChExtra.dm(a, ch.id) > 0 && !ch.owned) View.VISIBLE else View.GONE
+            val m = ChExtra.dm(a, ch.id)
+            visibility = if (!ch.owned && (m == 1 || (m == 2 && ChannelPrefs.joined(a, ch)))) View.VISIBLE else View.GONE
         }
         f.addView(IconBox.svg(a, s, Icons35.MESSAGE, s.primary, 44, 22), flp(a.dp(44), a.dp(44), Gravity.CENTER))
         val badge = a.text("", Ty.labelSmall, s.onPrimary, 1).apply {
@@ -59,6 +60,15 @@ object DmButton {
         return f
     }
 
+    /** A new answer just pulsed in: raise the badge now, no dm/state round-trip. */
+    fun bump(chId: Long) {
+        badges[chId]?.get()?.let { b ->
+            val n = (b.text.toString().toIntOrNull() ?: 0) + 1
+            b.visibility = View.VISIBLE
+            b.text = if (n > 99) "99+" else n.toString()
+        }
+    }
+
     /** Asks the server whether this person may write here, and how many answers are waiting. */
     fun refresh(a: V3Activity, ch: Channel) {
         if (!ch.cloud || ch.owned) return
@@ -66,7 +76,8 @@ object DmButton {
             val d = r.data ?: return@call
             if (!r.ok) return@call
             val v = views[ch.id]?.get() ?: return@call
-            val allowed = d.optBoolean("allowed")
+            // v44: notices from the Passkal team arrive here too (read only), so the button shows when there are some.
+            val allowed = d.optBoolean("allowed") || d.optBoolean("inbox")
             if (allowed && v.visibility != View.VISIBLE) {
                 v.visibility = View.VISIBLE
                 v.scaleX = 0.5f; v.scaleY = 0.5f
@@ -141,6 +152,7 @@ class V35DmThreadsActivity : V3Activity() {
         t.addView(text(Tx35.dmInbox, Ty.titleLarge, s.onSurface, 1))
         t.addView(text(ch.title, Ty.bodySmall, s.onSurfaceVariant, 1))
         bar.addView(t, lp(0, WRAP, 1f).apply { marginStart = dp(8) })
+        bar.addView(iconButton(R.drawable.ic_block, s.onSurfaceVariant, Tx48.blockedRow) { BlockedSheet(this, ch).show() })
         root.addView(bar, lp(MATCH, dp(64)))
         // v36: choosing chats: "N chosen" and a red delete (both sides, from the server).
         val sb = row().apply {
@@ -151,6 +163,7 @@ class V35DmThreadsActivity : V3Activity() {
         }
         sb.addView(iconButton(R.drawable.ic_close, s.onSurface, Txt.cancel) { picked.clear(); show(shown) })
         sb.addView(text("", Ty.titleMedium, s.onSurface, 1), lp(0, WRAP, 1f).apply { marginStart = dp(8) })
+        sb.addView(iconButton(R.drawable.ic_push_pin, s.onSurface, Tx65.dmPin) { pinPicked() })
         sb.addView(iconButton(R.drawable.ic_delete, s.error, Txt.delete) { deletePicked() })
         selectBar = sb
         root.addView(sb, lp(MATCH, dp(56)))
@@ -193,7 +206,27 @@ class V35DmThreadsActivity : V3Activity() {
         }
     }
 
-    private fun show(arr: JSONArray) {
+    private fun pins(): MutableList<String> =
+        getSharedPreferences("passkal_v65", MODE_PRIVATE).getString("dmpin_${Session.key(this)}_${ch.id}", "").orEmpty().split(",").filter { it.isNotEmpty() }.toMutableList()
+
+    private fun pinPicked() {
+        val ps = pins()
+        val ids = picked.toList()
+        if (ids.all { it in ps }) ps.removeAll(ids.toSet())
+        else for (u in ids) if (u !in ps) {
+            if (ps.size >= 3) { errorNote(Tx65.dmPinMax); break }
+            ps.add(u)
+        }
+        getSharedPreferences("passkal_v65", MODE_PRIVATE).edit().putString("dmpin_${Session.key(this)}_${ch.id}", ps.joinToString(",")).apply()
+        picked.clear()
+        show(shown)
+    }
+
+    private fun show(src: JSONArray) {
+        val ps = pins()
+        val all = (0 until src.length()).mapNotNull { src.optJSONObject(it) }
+        val sorted = all.filter { it.optString("uid") in ps }.sortedBy { ps.indexOf(it.optString("uid")) } + all.filter { it.optString("uid") !in ps }
+        val arr = JSONArray().also { a -> sorted.forEach { a.put(it) } }
         shown = arr
         list.removeAllViews()
         empty.visibility = if (arr.length() == 0) View.VISIBLE else View.GONE
@@ -289,10 +322,41 @@ class V35DmChatActivity : V3Activity() {
     private lateinit var composer: LinearLayout
     private val items = ArrayList<JSONObject>()
     private var last = 0L
+    private var clearGen = 0
     private var blocked = false
     private val main = Handler(Looper.getMainLooper())
     private var pickCode = 0
     private val pulse: (Long, String) -> Unit = { id, k -> if (::ch.isInitialized && id == ch.id && (k == "dm" || k == "dmin")) pull() }
+    // The message arrives inside the pulse: show it at once (dedupe by id), the pull only confirms.
+    private val dmMsg: (Long, String, String, JSONObject) -> Unit = { id, _, du, m ->
+        if (::ch.isInitialized && id == ch.id && du == if (staffSide) uid else Session.key(this)) {
+            if (items.none { it.optString("id") == m.optString("id") }) {
+                items.add(m)
+                last = maxOf(last, m.optLong("at"))
+                draw()
+                DmCache.putChat(ch.id, uid, items)
+            }
+        }
+    }
+    private val dmPulse: (Long, String, String, List<String>) -> Unit = { id, k, du, ids -> remoteDm(id, k, du, ids) }
+
+    /** The other side deleted here: apply it at once, no list fetch (the old-kind pulse still pulls). */
+    private fun remoteDm(id: Long, k: String, du: String, ids: List<String>) {
+        if (!::ch.isInitialized || id != ch.id) return
+        if (du != if (staffSide) uid else Session.key(this)) return
+        when (k) {
+            "dmclear", "dmblock" -> {
+                clearGen++
+                queue.clear()
+                items.clear()
+                last = 0L
+                draw()
+                DmCache.drop(ch.id, uid)
+                if (k == "dmblock" && !staffSide) { blocked = true; composerBlocked() }
+            }
+            "dmdel" -> if (items.removeAll { it.optString("id") in ids }) { draw(); DmCache.putChat(ch.id, uid, items) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -306,7 +370,10 @@ class V35DmChatActivity : V3Activity() {
         val title = if (staffSide) intent.getStringExtra("name").orEmpty() else ch.title
         val av = AvatarView(this, title, 40, if (staffSide) null else ch.photoPath)
         if (staffSide) intent.getStringExtra("photo")?.takeIf { it.isNotEmpty() }?.let { RoomPics.into(this, it, av) }
-        bar.addView(av, lp(WRAP, WRAP).apply { marginStart = dp(4) })
+        else if (ch.photoKey.isNotEmpty()) RoomPics.into(this, ch.photoKey, av)
+        // v45: a fixed 40 dp circle. AvatarView has no size of its own, so with WRAP it filled the whole bar:
+        // a big picture in the middle and no room left for the name.
+        bar.addView(av, lp(dp(40), dp(40)).apply { marginStart = dp(4) })
         val t = column()
         t.addView(text(title, Ty.titleMedium, s.onSurface, 1))
         val sub = if (staffSide) (intent.getStringExtra("pid")?.takeIf { it.isNotEmpty() }?.let { "ID $it" } ?: Tx35.dmPrivate) else Tx35.dmPrivate
@@ -326,30 +393,64 @@ class V35DmChatActivity : V3Activity() {
         root.addView(history, lp(MATCH, 0, 1f))
         composer = buildComposer()
         root.addView(composer, lp(MATCH, WRAP))
+        // v44: the official Passkal channel only sends notices to one person: nothing to write back.
+        if (ch.id == 999999999999L && !staffSide) composerReadonly()
         setScreen(root, s.surfaceContainer, s.surfaceContainer)
         Pulse.listen(pulse)
+        Pulse.listenDm(dmPulse)
+        Pulse.listenDmMsg(dmMsg)
         // v36: the last messages show at once (kept from before); the server's answer follows.
-        DmCache.chat(ch.id, uid)?.let { a ->
+        val cached = DmCache.chat(ch.id, uid)
+        cached?.let { a ->
             for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> items.add(o); last = maxOf(last, o.optLong("at")) }
-            draw()
         }
-        pull(full = true)
+        draw()
+        // With a cache on screen only the tail is fetched; a cold open fetches the page.
+        pull(full = cached == null)
+    }
+
+    // Safety net: if a pulse is ever missed, the open chat still catches up on its own.
+    private val safetyPoll = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            pull()
+            main.postDelayed(this, 45_000L)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         pull()
+        main.removeCallbacks(safetyPoll)
+        main.postDelayed(safetyPoll, 45_000L)
+    }
+
+    override fun onPause() {
+        main.removeCallbacks(safetyPoll)
+        super.onPause()
     }
 
     /* ---------- reading ---------- */
 
     private fun body(): JSONObject = JSONObject().put("channel", ch.id).also { if (staffSide) it.put("uid", uid) }
 
+    private var inFlight = 0
+    private val queue = ArrayDeque<Pair<JSONObject, JSONObject?>>()
+    private var sending = false
+
+    private var pullAgain = false
+
     private fun pull(full: Boolean = false) {
+        if (queue.isNotEmpty()) return
+        if (inFlight > 0) { pullAgain = true; return }
+        inFlight++
         val b = body()
-        if (!full && last > 0) b.put("after", last)
+        if (!full && last > 0) b.put("after", last).put("sync", true)
+        val gen = clearGen
         Api.call(this, "POST", "/v1/dm/list", b) { r ->
-            if (isFinishing) return@call
+            inFlight--
+            if (pullAgain) { pullAgain = false; pull() }
+            if (isFinishing || gen != clearGen) return@call
             val arr = r.data?.optJSONArray("items")
             if (!r.ok || arr == null) {
                 if (r.error == "dm_off" || r.code == 404) errorNote(Tx35.dmOff)
@@ -358,6 +459,13 @@ class V35DmChatActivity : V3Activity() {
             blocked = r.data.optBoolean("blocked")
             if (blocked && !staffSide) composerBlocked()
             var added = false
+            val live = r.data.optJSONArray("ids")
+            if (live != null) {
+                val keep = HashSet<String>()
+                for (i in 0 until live.length()) keep.add(live.optString(i))
+                val oldest = r.data.optLong("oldest")
+                if (items.removeAll { !it.optBoolean("local") && it.optString("id") !in keep && it.optLong("at") >= oldest }) added = true
+            }
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 if (items.any { it.optString("id") == o.optString("id") }) continue
@@ -374,6 +482,8 @@ class V35DmChatActivity : V3Activity() {
 
     private fun mine(o: JSONObject): Boolean = (o.optString("from") == "c") == staffSide
 
+    private val bubbleCache = HashMap<String, Pair<String, View>>()
+
     private fun draw() {
         val atBottom = scroll.scrollY + scroll.height >= col.height - dp(48)
         col.removeAllViews()
@@ -384,7 +494,18 @@ class V35DmChatActivity : V3Activity() {
                 background = rounded(alpha(s.surfaceContainerHigh, 0.92f), dpf(16f))
             }, lp(MATCH, WRAP).apply { setMargins(dp(24), 0, dp(24), dp(8)) })
         }
-        items.forEach { col.addView(bubble(it)) }
+        val live = HashSet<String>()
+        val ordered = items.filter { !it.optBoolean("local") }.sortedBy { it.optLong("at") } + items.filter { it.optBoolean("local") }
+        ordered.forEach { o ->
+            val k = o.optString("id")
+            val sig = o.toString()
+            live.add(k)
+            val hit = bubbleCache[k]
+            val v = if (hit != null && hit.first == sig) hit.second else bubble(o).also { bubbleCache[k] = Pair(sig, it) }
+            (v.parent as? android.view.ViewGroup)?.removeView(v)
+            col.addView(v)
+        }
+        bubbleCache.keys.retainAll(live)
         if (atBottom || items.size <= 20) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
@@ -395,16 +516,21 @@ class V35DmChatActivity : V3Activity() {
         val lpath = o.optString("lpath")
         val visual = (m != null && (m.optString("kind") == "photo" || m.optString("kind") == "video")) || lpath.isNotEmpty()
         val text = o.optString("text")
-        val fg = if (me) s.onPrimaryContainer else s.onSurface
+        val fg = Color.WHITE
         val b = column().apply {
-            background = rounded(if (me) s.primaryContainer else s.surfaceContainerHigh, dpf(18f))
+            background = rounded(0xFF202022.toInt(), dpf(18f))
             // A picture fills its bubble (Telegram look): only a thin edge around it.
             if (visual) setPadding(dp(3), dp(3), dp(3), if (text.isEmpty()) dp(3) else dp(6))
-            else setPadding(dp(12), dp(8), dp(12), dp(6))
+            else { setPadding(dp(12), dp(8), dp(12), dp(6)); minimumWidth = dp(88) }
             isLongClickable = true
             setOnLongClickListener { msgMenu(o, me); true }
         }
-        val time = if (o.optBoolean("local")) "🕓" else Time3.message(this, o.optLong("at") / 1000)
+        val time = Time3.message(this, if (o.optBoolean("local")) System.currentTimeMillis() / 1000 else o.optLong("at") / 1000)
+        if (!me && !visual) {
+            // v48: the sender's name sits inside the card, on its first line (not above it).
+            val who = if (staffSide) intent.getStringExtra("name").orEmpty() else ch.title
+            if (who.isNotEmpty()) b.addView(text(who, Ty.labelLarge, s.primary, 1).apply { maxWidth = dp(220) }, lp(WRAP, WRAP).apply { bottomMargin = dp(2) })
+        }
         if (visual) {
             val pic = if (lpath.isNotEmpty()) localPic(lpath) else mediaView(m!!, me, o)
             b.addView(pic, lp(WRAP, WRAP))
@@ -432,21 +558,32 @@ class V35DmChatActivity : V3Activity() {
         }
         if (!visual || text.isNotEmpty()) {
             val meta = row().apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL }
-            meta.addView(text(time, Ty.labelSmall, alpha(fg, 0.7f), 1))
+            if (o.optBoolean("failed")) {
+                meta.addView(icon(R.drawable.ic_warning, s.error, 15).apply { setOnClickListener { items.remove(o); draw() } }, lp(dp(15), dp(15)))
+            } else meta.addView(text(time, Ty.labelSmall, alpha(fg, 0.7f), 1))
             b.addView(meta, lp(MATCH, WRAP).apply { if (visual) { marginEnd = dp(9) } })
         }
-        wrap.addView(b, FrameLayout.LayoutParams(WRAP, WRAP, if (me) Gravity.END else Gravity.START).apply {
-            if (me) marginStart = dp(56) else marginEnd = dp(56)
-            topMargin = dp(4)
-        })
+        if (me) {
+            wrap.addView(b, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.END).apply { marginStart = dp(56); topMargin = dp(4) })
+        } else {
+            val line = row().apply { gravity = Gravity.BOTTOM }
+            val who = if (staffSide) intent.getStringExtra("name").orEmpty() else ch.title
+            val av = AvatarView(this, who.ifEmpty { "?" }, 32, if (staffSide) null else ch.photoPath)
+            if (staffSide) intent.getStringExtra("photo")?.takeIf { it.isNotEmpty() }?.let { RoomPics.into(this, it, av) }
+            else if (ch.photoKey.isNotEmpty()) RoomPics.into(this, ch.photoKey, av)
+            line.addView(av, lp(dp(32), dp(32)).apply { marginEnd = dp(6) })
+            line.addView(b, lp(WRAP, WRAP))
+            wrap.addView(line, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.START).apply { marginEnd = dp(48); topMargin = dp(4) })
+        }
         return wrap
     }
 
     /** Size of a picture in the chat: wide ones 260 dp across, tall ones 320 dp high (never stretched or zoomed in). */
     private fun picSize(w0: Int, h0: Int): Pair<Int, Int> {
-        val maxW = dp(260)
+        // v45: 260 dp at most, and never more than 3/4 of the screen's width; 320 dp high at most.
+        val maxW = minOf(dp(260), resources.displayMetrics.widthPixels * 3 / 4)
         val maxH = dp(320)
-        if (w0 <= 0 || h0 <= 0) return Pair(dp(220), dp(220))
+        if (w0 <= 0 || h0 <= 0) return Pair(minOf(dp(220), maxW), minOf(dp(220), maxW))
         val r = w0.toFloat() / h0
         var w = maxW
         var h = (w / r).toInt()
@@ -468,6 +605,20 @@ class V35DmChatActivity : V3Activity() {
         minimumHeight = h
     }
 
+    /** v45: a picture into its place, decoded off the UI thread (at once when it's in memory already). */
+    private fun loadInto(iv: ImageView, path: String, req: Int) {
+        val hit = Images.peek(path, req)
+        if (hit != null) {
+            iv.setImageBitmap(hit)
+            return
+        }
+        iv.tag = path
+        Thread {
+            val b = try { Images.load(path, req) } catch (e: Throwable) { null }
+            runOnUiThread { if (b != null && !isFinishing && iv.tag == path) iv.setImageBitmap(b) }
+        }.start()
+    }
+
     /** Our own picture while it goes up: the real photo, dimmed, with a small spinner. */
     private fun localPic(path: String): View {
         val f = FrameLayout(this)
@@ -475,7 +626,7 @@ class V35DmChatActivity : V3Activity() {
         BitmapFactory.decodeFile(path, o)
         val (w, h) = picSize(o.outWidth, o.outHeight)
         val iv = picView(w, h)
-        Images.load(path, w)?.let { iv.setImageBitmap(it) }
+        loadInto(iv, path, maxOf(w, h))
         iv.alpha = 0.75f
         f.addView(iv, FrameLayout.LayoutParams(w, h))
         f.addView(LoadingIndicator(this, Color.WHITE), FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
@@ -485,15 +636,26 @@ class V35DmChatActivity : V3Activity() {
     private fun mediaView(m: JSONObject, me: Boolean, o: JSONObject): View {
         val kind = m.optString("kind")
         val f = FrameLayout(this)
+        if (kind == "voice") {
+            val media = CloudMedia(m.optString("id"), "voice", "voice.m4a", m.optLong("size"), "audio/mp4", 0, 0, "", m.optInt("dur"), m.optString("wave"))
+            val fake = Post(o.optString("id").hashCode(), o.optLong("at") / 1000L, "")
+            val local = o.optString("vpath").takeIf { it.isNotEmpty() }
+            f.addView(VoiceBubble(this, s, ch, fake, if (local != null) media else media, local, null) { msgMenu(o, me) }, FrameLayout.LayoutParams(WRAP, WRAP))
+            return f
+        }
         if (kind == "photo" || kind == "video") {
             var (ww, hh) = picSize(m.optInt("w"), m.optInt("h"))
             val cm = CloudMedia.from(m)
             val target = if (cm != null && kind == "photo") MediaFiles.target(this, cm.id, "photo", "") else null
-            // No size from the server (older uploads): take it from the saved file.
-            if ((m.optInt("w") <= 0 || m.optInt("h") <= 0) && target != null && target.exists()) {
-                val bo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(target.absolutePath, bo)
-                picSize(bo.outWidth, bo.outHeight).let { ww = it.first; hh = it.second }
+            // No size from the server (older uploads): take it from the saved file, or from the small preview's shape.
+            if (m.optInt("w") <= 0 || m.optInt("h") <= 0) {
+                if (target != null && target.exists()) {
+                    val bo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(target.absolutePath, bo)
+                    picSize(bo.outWidth, bo.outHeight).let { ww = it.first; hh = it.second }
+                } else {
+                    Thumbs6.raw(m.optString("thumb"))?.let { tb -> picSize(tb.width, tb.height).let { ww = it.first; hh = it.second } }
+                }
             }
             val iv = picView(ww, hh)
             Thumbs6.decode(m.optString("thumb"))?.let { iv.setImageBitmap(it) }
@@ -501,9 +663,24 @@ class V35DmChatActivity : V3Activity() {
             iv.setOnLongClickListener { msgMenu(o, me); true }
             if (cm != null) {
                 if (kind == "photo" && target != null) {
-                    if (target.exists()) Images.load(target.absolutePath, ww)?.let { iv.setImageBitmap(it) }
-                    else Transfer.download(this, cm.id, target, cm.size, {}) { ok -> if (ok && !isFinishing) Images.load(target.absolutePath, ww)?.let { b -> iv.setImageBitmap(b) } }
-                    iv.setOnClickListener { if (target.exists()) PhotoViewer(this, PhotoSource.file(target.absolutePath), iv).show() }
+                    // v45: the real picture (decoded off the UI thread, sharp at its long side), the soft preview and
+                    // a small spinner until it has come down; if it can't, a tap tries again.
+                    val req = maxOf(ww, hh)
+                    val spin = LoadingIndicator(this, Color.WHITE, 0x66000000)
+                    val fetch = { byTap: Boolean ->
+                        if (spin.parent == null) f.addView(spin, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+                        Transfer.download(this, cm.id, target, cm.size, {}) { ok ->
+                            if (!isFinishing) {
+                                f.removeView(spin)
+                                if (ok) loadInto(iv, target.absolutePath, req) else if (byTap) errorNote(Tx6.downloadFailed)
+                            }
+                        }
+                    }
+                    if (target.exists()) loadInto(iv, target.absolutePath, req) else fetch(false)
+                    iv.setOnClickListener {
+                        if (target.exists()) PhotoViewer(this, PhotoSource.file(target.absolutePath), iv).show()
+                        else if (spin.parent == null) fetch(true)
+                    }
                 } else {
                     f.addView(FrameLayout(this).apply {
                         background = oval(0x66000000)
@@ -576,8 +753,9 @@ class V35DmChatActivity : V3Activity() {
             background = ripple(s.onPrimary, oval(s.primary), oval(Color.WHITE))
             isClickable = true
             contentDescription = Txt.send
-            addView(SvgIcon(this@V35DmChatActivity, Icons35.SEND, s.onPrimary).apply { if (rtl3) scaleX = -1f }, flp(dp(22), dp(22), Gravity.CENTER))
-            setOnClickListener { sendText() }
+            addView(SvgIcon(this@V35DmChatActivity, Icons35.SEND, s.onPrimary).apply { if (rtl3) scaleX = -1f; visibility = View.GONE; tag = "send" }, flp(dp(22), dp(22), Gravity.CENTER))
+            addView(SvgIcon(this@V35DmChatActivity, Icons20.MIC, s.onPrimary).apply { tag = "mic" }, flp(dp(24), dp(24), Gravity.CENTER))
+            setOnClickListener { if (input.text.isNullOrBlank()) startVoice() else sendText() }
         }
         barRow.addView(sendBtn, lp(dp(48), dp(48)).apply { marginStart = dp(6) })
         box.addView(barRow, lp(MATCH, WRAP))
@@ -585,11 +763,57 @@ class V35DmChatActivity : V3Activity() {
             override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(e: Editable?) {
-                sendBtn.alpha = if (e.isNullOrBlank()) 0.5f else 1f
+                val blank = e.isNullOrBlank()
+                sendBtn.findViewWithTag<View>("send")?.visibility = if (blank) View.GONE else View.VISIBLE
+                sendBtn.findViewWithTag<View>("mic")?.visibility = if (blank) View.VISIBLE else View.GONE
             }
         })
-        sendBtn.alpha = 0.5f
         return box
+    }
+
+    private var recPanel: RecordPanel? = null
+
+    private fun startVoice() {
+        if (recPanel != null) return
+        if (!Features.voice) return note(Tx35.featureOff)
+        if (RoomMicGuard.busy()) return BusyCard(this, Tx48.voiceBusyTitle, Tx48.voiceInCallText).show()
+        withPermission(android.Manifest.permission.RECORD_AUDIO) { ok ->
+            if (!ok || isFinishing) return@withPermission
+            VoicePlayer.stop()
+            val panel = RecordPanel(this, s, onClose = {
+                recPanel?.let { composer.removeView(it) }
+                recPanel = null
+                composer.getChildAt(0)?.visibility = View.VISIBLE
+            }, onSend = { file, dur, wave -> sendVoice(file, dur, wave) })
+            hideKeyboard()
+            composer.getChildAt(0)?.visibility = View.GONE
+            composer.addView(panel, 0, lp(MATCH, WRAP))
+            recPanel = panel
+            if (!panel.begin()) {
+                composer.removeView(panel)
+                recPanel = null
+                composer.getChildAt(0)?.visibility = View.VISIBLE
+                errorNote(Tx6.voiceFailed)
+            }
+        }
+    }
+
+    private fun sendVoice(file: File, dur: Int, wave: String) {
+        val keep = File(File(filesDir, "outbox").apply { mkdirs() }, file.name)
+        val path = if (file.renameTo(keep)) keep.absolutePath else file.absolutePath
+        val app = applicationContext
+        val local = JSONObject().put("id", "l" + System.nanoTime()).put("from", if (staffSide) "c" else "u").put("text", "").put("at", System.currentTimeMillis()).put("local", true)
+            .put("vpath", path).put("media", JSONObject().put("kind", "voice").put("id", "local").put("dur", dur).put("wave", wave))
+        items.add(local)
+        draw()
+        Transfer.upload(app, File(path), "voice", "voice.m4a", "audio/mp4", mapOf("X-Dur" to dur.toString(), "X-Wave" to wave)) { up ->
+            if (!up.ok) { local.put("failed", true); draw(); return@upload errorNote(Cloud.message(up.error)) }
+            try {
+                val media = CloudMedia(up.id, "voice", "voice.m4a", 0L, "audio/mp4", 0, 0, "", dur, wave)
+                File(path).copyTo(VoiceFiles.local(app, media), overwrite = true)
+            } catch (e: Throwable) {}
+            send(JSONObject().put("text", "").put("media", JSONObject().put("id", up.id)), local)
+        }
     }
 
     private fun toggleEmoji() {
@@ -625,6 +849,14 @@ class V35DmChatActivity : V3Activity() {
         }
     }
 
+    private fun composerReadonly() {
+        composer.removeAllViews()
+        composer.addView(text(Tx44.dmReadonly, Ty.bodyMedium, s.onSurfaceVariant).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(18), dp(16), dp(18))
+        }, lp(MATCH, WRAP))
+    }
+
     private fun composerBlocked() {
         composer.removeAllViews()
         composer.addView(text(Tx35.dmBlockedYou, Ty.bodyMedium, s.onSurfaceVariant).apply {
@@ -650,9 +882,22 @@ class V35DmChatActivity : V3Activity() {
     }
 
     private fun send(b: JSONObject, local: JSONObject?) {
+        queue.addLast(Pair(b, local))
+        if (!sending) next()
+    }
+
+    private fun next() {
+        val job = queue.removeFirstOrNull()
+        if (job == null) { sending = false; pull(); return }
+        sending = true
+        sendNow(job.first, job.second)
+    }
+
+    private fun sendNow(b: JSONObject, local: JSONObject?) {
         b.put("channel", ch.id)
         if (staffSide) b.put("to", uid)
         Api.call(this, "POST", "/v1/dm/send", b) { r ->
+            main.post { next() }
             if (isFinishing) return@call
             val m = r.data?.optJSONObject("message")
             if (r.ok && m != null) {
@@ -661,7 +906,10 @@ class V35DmChatActivity : V3Activity() {
                 last = maxOf(last, m.optLong("at"))
                 draw()
             } else {
-                local?.let { items.remove(it); draw() }
+                if (r.error != "restricted" && local != null) {
+                    local.put("failed", true)
+                    draw()
+                } else local?.let { items.remove(it); draw() }
                 // v35: restricted: the box gives way to the "restricted" bar (no red error).
                 if (r.error == "restricted") {
                     Restricts.markMe(ch.id, true)
@@ -795,6 +1043,7 @@ class V35DmChatActivity : V3Activity() {
     /** Delete the whole chat for both sides: messages and their pictures, videos and files, from Passkal's servers. */
     private fun clearAll() {
         Confirm35.show(this, s, Tx35.dmClearOne, Tx35.dmClearBody, Txt.delete, Txt.cancel) {
+            queue.clear()
             items.clear()
             last = 0L
             draw()
@@ -814,7 +1063,7 @@ class V35DmChatActivity : V3Activity() {
 
     private fun staffMenu(anchor: View) {
         TopMenu.show(this, s, anchor, listOf(
-            SheetAction(Tx35.dmProfile, R.drawable.ic_person) { RoomProfileSheet(this, ch, uid, intent.getStringExtra("name").orEmpty()).show() },
+            SheetAction(Tx35.dmProfile, R.drawable.ic_person) { UserCardSheet(this, ch, uid, intent.getStringExtra("name").orEmpty(), intent.getStringExtra("photo").orEmpty(), intent.getStringExtra("pid").orEmpty(), false).show() },
             SheetAction(Tx35.dmClearOne, R.drawable.ic_delete, danger = true) { clearAll() },
             SheetAction(Tx35.dmDeleteBlock, R.drawable.ic_block, danger = true) {
                 Confirm35.show(this, s, Tx35.dmDeleteBlock, Tx35.dmDeleteBlockBody, Tx35.dmDeleteBlockYes, Txt.cancel) {

@@ -135,6 +135,8 @@ class V3HomeActivity : V3Activity() {
     }
 
     /** Search on the server too (public channels of everyone), once typing stops (or Enter), never per letter. */
+    private var photoRender: Runnable? = null
+
     private fun askGlobal(now: Boolean = false) {
         globalAsk?.let { globalHandler.removeCallbacks(it) }
         val q = query.trim()
@@ -159,11 +161,19 @@ class V3HomeActivity : V3Activity() {
             } else {
                 // passkal/name (a channel's link) searches for that name.
                 val ask = q.replace(Regex("^(?:(?:https?://)?(?:www\\.)?passkal(?:\\.com)?/|(?:https?://)?passkalcom\\.web\\.app/c/|passkal://c/)@?", RegexOption.IGNORE_CASE), "")
-                SearchCache.search(this, ask, onPhoto = { if (!isFinishing && query.trim() == q) render(animate = false) }) { found ->
+                SearchCache.search(this, ask, onPhoto = {
+                    if (!isFinishing && query.trim() == q) {
+                        photoRender?.let { globalHandler.removeCallbacks(it) }
+                        val pr = Runnable { if (!isFinishing && query.trim() == q) render(animate = false) }
+                        photoRender = pr
+                        globalHandler.postDelayed(pr, 350L)
+                    }
+                }) { found ->
                     if (isFinishing || query.trim() != q) return@search
+                    val same = globalFor == q && globalFound.map { it.id } == found.map { it.id }
                     globalFor = q
                     globalFound = found
-                    render(animate = false)
+                    if (!same) render(animate = false)
                 }
             }
         }
@@ -322,7 +332,10 @@ class V3HomeActivity : V3Activity() {
         rows.clear()
         val key = SearchText.key(query)
         // Search: Arabic + English names, @usernames and the word book, best match first.
-        val all = ChannelPrefs.sorted(this)
+        // v42: the Passkal channel can be deleted from the list; it comes back with its next post
+        // (still muted if it was muted: it comes back silently).
+        val offGone = OfficialHide.at(this)
+        val all = ChannelPrefs.sorted(this).filter { !(it.official && offGone > 0L && it.lastAt <= offGone) }
         val shown = if (query.isBlank()) all else ChannelSearch.rank(this, all, query)
         selected.retainAll(shown.map { it.id }.toSet())
         val searchingNow = query.isNotBlank()
@@ -358,7 +371,9 @@ class V3HomeActivity : V3Activity() {
             list.addView(sectionHeader(Tx6.searchGlobal, s).apply { setPadding(dp(16), dp(16), dp(16), dp(8)) }, lp(MATCH, WRAP))
             repeat(3) { list.addView(Skeleton.row(this, s), lp(MATCH, WRAP)) }
         }
-        if (shown.isEmpty() && extra.isEmpty() && !waiting) empty.show(searching = query.isNotBlank()) else empty.hide()
+        val fresh = shown.isEmpty() && query.isBlank() && Backend.REMOTE && !Cloud.listSynced && Session.loggedIn(this)
+        if (fresh) repeat(7) { list.addView(Skeleton.row(this, s), lp(MATCH, WRAP)) }
+        if (shown.isEmpty() && extra.isEmpty() && !waiting && !fresh) empty.show(searching = query.isNotBlank()) else empty.hide()
         updateSelectionBar()
         if (!animate) return
         list.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
@@ -479,8 +494,10 @@ class V3HomeActivity : V3Activity() {
      * strong warning); other people's are left; deleted ones are dropped; the Passkal channel stays.
      */
     private fun askDeleteSelected() {
+        if (chosen().any { it.official }) chosen().filter { it.official }.forEach { OfficialHide.hide(this, it) }
         val picked = chosen().filter { !it.official }
         if (picked.isEmpty()) {
+            render(animate = true)
             clearSelection()
             return
         }
@@ -693,5 +710,16 @@ class V3ChannelRow(
             lifted -> rippleRound(s.onSurface, r, s.surfaceContainer)
             else -> rippleRound(s.onSurface, r)
         }
+    }
+}
+
+/** v42: when the Passkal channel was deleted from the list (only on this phone; the server keeps it for everyone). */
+object OfficialHide {
+    private fun prefs(ctx: android.content.Context) = ctx.getSharedPreferences("passkal_official", android.content.Context.MODE_PRIVATE)
+
+    fun at(ctx: android.content.Context): Long = prefs(ctx).getLong("hidden_" + Session.key(ctx), 0L)
+
+    fun hide(ctx: android.content.Context, ch: Channel) {
+        prefs(ctx).edit().putLong("hidden_" + Session.key(ctx), maxOf(ch.lastAt, 1L)).apply()
     }
 }

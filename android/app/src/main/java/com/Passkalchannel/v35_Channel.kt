@@ -56,6 +56,9 @@ object ChExtra {
         e.put("opid", o.optString("owner_pid").ifEmpty { known })
         if (o.has("welcome")) e.put("welcome", o.optString("welcome"))
         if (o.has("autodel")) e.put("autodel", o.optLong("autodel", 0L))
+        // v46: the channel's QR design (everyone) and its auto-delete days (the owner only gets it).
+        o.optJSONObject("qr")?.let { e.put("qr", it) }
+        if (o.has("vanish")) e.put("vanish", o.optInt("vanish", 0))
         mem[id] = e
         save(ctx)
     }
@@ -165,7 +168,6 @@ class SilentBell(private val a: BaseActivity, private val s: Mg, private val chI
             silent = !silent
             a.getSharedPreferences("passkal_v35_silent", Context.MODE_PRIVATE).edit().putBoolean(chId.toString(), silent).apply()
             draw(true)
-            a.snack(if (silent) Tx35.silentOn else Tx35.silentOff)
         }
     }
 
@@ -206,10 +208,23 @@ object Boosts {
         ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("m$id", true).apply()
     }
 
+    /** v45: the boost didn't count (refused or no internet): the button comes back. */
+    fun clearMine(ctx: Context, id: Long) {
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().remove("m$id").apply()
+    }
+
+    /** v45: your own channel (you own it or are one of its admins): it can't be boosted by you. */
+    fun own(ctx: Context, ch: Channel): Boolean =
+        ch.owned || ch.perms.isNotEmpty() || ctx.getSharedPreferences(P, Context.MODE_PRIVATE).getBoolean("o${ch.id}", false)
+
+    fun setOwn(ctx: Context, id: Long, on: Boolean) {
+        ctx.getSharedPreferences(P, Context.MODE_PRIVATE).edit().putBoolean("o$id", on).apply()
+    }
+
     /** The bar on top of the channel: "Boost this channel ⚡" with ✕ (comes back after 3 hours). */
     fun bar(a: V3Activity, s: Mg, ch: Channel, host: FrameLayout) {
         host.removeAllViews()
-        if (!ch.cloud || ch.official || ch.owned || mine(a, ch.id) || System.currentTimeMillis() < barHiddenUntil(a, ch.id)) return
+        if (!ch.cloud || ch.official || own(a, ch) || mine(a, ch.id) || System.currentTimeMillis() < barHiddenUntil(a, ch.id)) return
         val r = a.row().apply {
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(s.surfaceContainer)
@@ -257,15 +272,29 @@ class BoostSheet(private val a: V3Activity, private val ch: Channel, private val
         content.addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
         val n = ChExtra.boosts(a, ch.id)
         showCount(n, false)
-        if (Boosts.mine(a, ch.id)) mineDone()
+        if (Boosts.own(a, ch)) ownDone() else if (Boosts.mine(a, ch.id)) mineDone()
         bolt.post { bolt.play() }
         Api.call(a, "POST", "/v1/boosts/get", JSONObject().put("channel", ch.id)) { r ->
             val d = r.data ?: return@call
             if (!r.ok) return@call
             ChExtra.put(a, ch.id, "boosts", d.optInt("count"))
             showCount(d.optInt("count"), true)
-            if (d.optBoolean("mine")) { Boosts.setMine(a, ch.id); mineDone() }
+            // v45: the server says whether it's your own channel (owner or admin): then there's no Boost button.
+            if (d.has("own")) Boosts.setOwn(a, ch.id, d.optBoolean("own"))
+            if (d.optBoolean("own")) ownDone()
+            else if (d.optBoolean("mine")) { Boosts.setMine(a, ch.id); mineDone() }
         }
+    }
+
+    /** v45: your own channel: the button is off and says why. */
+    private fun ownDone() {
+        btn.text = Tx45.ownChannel
+        btn.isClickable = false
+        btn.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = a.dpf(26f)
+            setColor(alpha(s.onSurface, 0.06f))
+        }
+        btn.setTextColor(s.onSurfaceVariant)
     }
 
     private fun showCount(n: Int, animate: Boolean) {
@@ -292,6 +321,11 @@ class BoostSheet(private val a: V3Activity, private val ch: Channel, private val
 
     private fun boost() {
         if (!Once.ok("boost_" + ch.id)) return
+        // v45: your own channel is boosted by other people only.
+        if (Boosts.own(a, ch)) {
+            ownDone()
+            return a.errorNote(Tx45.ownChannel)
+        }
         // At once: counted on screen; the server confirms.
         Boosts.setMine(a, ch.id)
         val before = ChExtra.boosts(a, ch.id)
@@ -303,9 +337,28 @@ class BoostSheet(private val a: V3Activity, private val ch: Channel, private val
             if (r.ok && d != null) {
                 ChExtra.put(a, ch.id, "boosts", d.optInt("count"))
                 showCount(d.optInt("count"), true)
+            } else if (!r.ok && r.error != "already") {
+                // v45: not counted (your own channel, too fast, no internet): the count and the button come back.
+                Boosts.clearMine(a, ch.id)
+                showCount(before, true)
+                if (r.error == "own_channel") {
+                    Boosts.setOwn(a, ch.id, true)
+                    ownDone()
+                } else {
+                    resetButton()
+                }
+                a.errorNote(Cloud.message(r.error ?: "network"))
             }
             done()
         }
+    }
+
+    /** v45: the Boost button as it was before the tap (the boost didn't count). */
+    private fun resetButton() {
+        btn.text = Tx35.boostButton
+        btn.isClickable = true
+        btn.background = ripple(s.onPrimary, rounded(s.primary, a.dpf(26f)), rounded(s.primary, a.dpf(26f)))
+        btn.setTextColor(s.onPrimary)
     }
 }
 
@@ -370,10 +423,10 @@ object BoostCard {
     fun make(a: V3Activity, s: Mg, ch: Channel): View? {
         if (!ch.cloud || ch.official || !Backend.REMOTE) return null
         val card = a.column().apply {
-            background = rounded(s.surfaceContainer, a.dpf(20f))
-            setPadding(a.dp(16), a.dp(14), a.dp(16), a.dp(14))
+            background = rounded(s.surfaceContainer, a.dpf(16f))
+            setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8))
             isClickable = true
-            foreground = rippleRound(s.onSurface, a.dpf(20f))
+            foreground = rippleRound(s.onSurface, a.dpf(16f))
             setOnClickListener { BoostSheet(a, ch) { }.show() }
         }
         val head = a.row().apply { gravity = Gravity.CENTER_VERTICAL }
@@ -382,26 +435,31 @@ object BoostCard {
         t.addView(a.text(Tx35.boostTitle, Ty.titleSmall, s.onSurface, 1))
         val n = a.text(String.format(Locale.US, Tx35.boostCardCount, Fmt.count(ChExtra.boosts(a, ch.id))), Ty.labelLarge, s.primary, 1)
         t.addView(n)
-        head.addView(t, lp(0, WRAP, 1f).apply { marginStart = a.dp(12) })
-        if (!ch.owned) {
+        head.addView(t, lp(WRAP, WRAP).apply { marginStart = a.dp(10) })
+        var boostBtn: View? = null
+        if (!Boosts.own(a, ch)) {
             val done = Boosts.mine(a, ch.id)
-            head.addView(a.text(if (done) "✓ " + Tx35.boostedShort else Tx35.boostButton, Ty.labelLarge, if (done) s.onSurface else s.onPrimary, 1).apply {
+            val b = a.text(if (done) "✓ " + Tx35.boostedShort else Tx35.boostButton, Ty.labelLarge, if (done) s.onSurface else s.onPrimary, 1).apply {
                 gravity = Gravity.CENTER
                 setPadding(a.dp(16), 0, a.dp(16), 0)
                 background = if (done) android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = a.dpf(18f)
                     setStroke(a.dp(2), alpha(s.onSurface, 0.45f))
                 } else rounded(s.primary, a.dpf(18f))
-            }, lp(WRAP, a.dp(36)))
+            }
+            head.addView(b, lp(WRAP, a.dp(32)).apply { marginStart = a.dp(12) })
+            boostBtn = b
         }
         card.addView(head, lp(MATCH, WRAP))
-        card.addView(a.text(Tx35.boostBody, Ty.bodySmall, s.onSurfaceVariant, 4), lp(MATCH, WRAP).apply { topMargin = a.dp(10) })
         // The latest count (one small ask).
         Api.call(a, "POST", "/v1/boosts/get", JSONObject().put("channel", ch.id)) { r ->
             val d = r.data ?: return@call
             if (!r.ok || a.isFinishing) return@call
             ChExtra.put(a, ch.id, "boosts", d.optInt("count"))
             if (d.optBoolean("mine")) Boosts.setMine(a, ch.id)
+            // v45: your own channel (owner or admin): no Boost button on its card.
+            if (d.has("own")) Boosts.setOwn(a, ch.id, d.optBoolean("own"))
+            if (d.optBoolean("own")) boostBtn?.visibility = View.GONE
             n.text = String.format(Locale.US, Tx35.boostCardCount, Fmt.count(d.optInt("count")))
         }
         return card
@@ -442,21 +500,29 @@ object AfterJoin {
         val (text, at) = welcome[ch.id] ?: return null
         val left = 180_000L - (System.currentTimeMillis() - at)
         if (left <= 0) { welcome.remove(ch.id); return null }
+        val wrap = a.column().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        wrap.addView(a.text(Tx48.joinedPill, Ty.labelLarge, s.onSurface, 1).apply {
+            gravity = Gravity.CENTER
+            background = rounded(alpha(s.surfaceContainerHighest, 0.92f), a.dpf(16f))
+            setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(6))
+        }, lp(WRAP, WRAP).apply { bottomMargin = a.dp(8) })
         val card = a.column().apply {
-            background = rounded(alpha(s.primaryContainer, 0.96f), a.dpf(18f))
-            setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10))
+            background = rounded(alpha(s.surfaceContainerHigh, 0.97f), a.dpf(18f))
+            setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(8))
         }
         val head = a.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(AvatarView(a, ch.title, 22, ch.photoPath))
-        head.addView(a.text(Tx35.welcomeFrom + " " + ch.title, Ty.labelLarge, s.onPrimaryContainer, 1), lp(0, WRAP, 1f).apply { marginStart = a.dp(8) })
+        head.addView(a.text(Tx35.welcomeFrom + " " + ch.title, Ty.titleSmall, s.primary, 1), lp(0, WRAP, 1f))
+        head.addView(a.icon(R.drawable.ic_visibility, s.onSurfaceVariant, 14), lp(a.dp(14), a.dp(14)).apply { marginStart = a.dp(6) })
+        head.addView(a.text(Tx35.welcomeOnlyYou, Ty.labelSmall, s.onSurfaceVariant, 1), lp(WRAP, WRAP).apply { marginStart = a.dp(4) })
         card.addView(head)
-        card.addView(a.text(text, Ty.bodyLarge, s.onPrimaryContainer), lp(MATCH, WRAP).apply { topMargin = a.dp(6) })
-        card.addView(a.text(Tx35.welcomeOnlyYou, Ty.labelSmall, alpha(s.onPrimaryContainer, 0.7f), 2), lp(MATCH, WRAP).apply { topMargin = a.dp(6) })
-        card.postDelayed({
-            card.animate().alpha(0f).translationY(-a.dpf(8f)).setDuration(300).withEndAction { (card.parent as? ViewGroup)?.removeView(card) }.start()
+        card.addView(a.text(text, Ty.bodyLarge, s.onSurface), lp(MATCH, WRAP).apply { topMargin = a.dp(6) })
+        wrap.addView(card, lp(WRAP, WRAP))
+        val fade = Runnable {
+            wrap.animate().alpha(0f).translationY(-a.dpf(8f)).setDuration(300).withEndAction { (wrap.parent as? ViewGroup)?.removeView(wrap) }.start()
             welcome.remove(ch.id)
-        }, left)
-        return card
+        }
+        wrap.postDelayed(fade, left)
+        return wrap
     }
 
     /** Up to 6 channels like this one (50 members or more), under the chat after you join. */

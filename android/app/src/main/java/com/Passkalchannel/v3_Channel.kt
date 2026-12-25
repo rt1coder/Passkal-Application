@@ -59,6 +59,8 @@ class V3ChannelActivity : V3Activity() {
     private var interestOpen = false
     private var refreshTick = 0
     private var shownVerified = false
+    private var shownEs = ""
+    private fun look(): String = ChExtra.es(this, ch.id) + "|" + ChExtra.color(this, ch.id) + "|" + ChExtra.get(this, ch.id).optString("rbg") + "|" + ch.title + "|" + ch.photoPath
     private val picked = LinkedHashSet<Post>()
     private lateinit var searchInput: EditText
     private lateinit var searchClear: View
@@ -88,6 +90,8 @@ class V3ChannelActivity : V3Activity() {
     private var similarHost: FrameLayout? = null
     private var lastCount = -1
     private var adShown = ""
+    /** v45: what the list shows: the posts, and in the Passkal channel this person's notices among them. */
+    private var shownList: List<Post> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,7 +105,7 @@ class V3ChannelActivity : V3Activity() {
         ch = found
         shownVersion = ch.version
         cmtPick = intent.getBooleanExtra("cmtPick", false) && ch.owned && ch.cloud && Backend.REMOTE
-        Secure6.set(this, !ch.isPublic)
+        Secure6.set(this, ch.protect)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setScreen(build(), s.surfaceContainer, s.surfaceContainer)
         if (cmtPick) scroll.post { startPick() }
@@ -133,26 +137,25 @@ class V3ChannelActivity : V3Activity() {
         val off = ch.posts.filter { it.cloud && it.id in cmtWasOn && it !in picked }
         if (on.isEmpty() && off.isEmpty()) return finish()
         val go = {
-            note(Tx6.discussSaving)
+            val app = applicationContext
             val jobs = on.map { Pair(it, true) } + off.map { Pair(it, false) }
-            fun next(i: Int) {
-                if (isFinishing) return
-                if (i >= jobs.size) {
-                    ch.version++
-                    Demo.save(this)
-                    note(Tx6.discussSaved)
-                    finish()
-                    return
-                }
-                val (p, v) = jobs[i]
-                Api.call(this, "POST", "/v1/discuss/post", org.json.JSONObject().put("channel", ch.id).put("post", p.id).put("on", v)) { r ->
-                    if (!r.ok) return@call errorNote(Cloud.message(r.error ?: "network"))
-                    p.cmt = if (v) maxOf(0, p.cmt) else -1
-                    if (!v) p.faces = emptyList()
-                    next(i + 1)
+            val before = jobs.map { (p, _) -> Triple(p, p.cmt, p.faces) }
+            jobs.forEach { (p, v) ->
+                p.cmt = if (v) maxOf(0, p.cmt) else -1
+                if (!v) p.faces = emptyList()
+            }
+            ch.version++
+            Demo.save(this)
+            note(Tx6.discussSaved)
+            jobs.forEach { (p, v) ->
+                Api.call(app, "POST", "/v1/discuss/post", org.json.JSONObject().put("channel", ch.id).put("post", p.id).put("on", v)) { r ->
+                    if (!r.ok) {
+                        before.firstOrNull { it.first === p }?.let { p.cmt = it.second; p.faces = it.third }
+                        ch.version++
+                    }
                 }
             }
-            next(0)
+            finish()
         }
         if (off.isNotEmpty()) MgDialog.show(this, s, Tx6.discussOffTitle, String.format(Locale.US, Tx6.discussOffMany, off.size), Tx6.discussOffOk, Txt.cancel) { go() }
         else go()
@@ -165,15 +168,17 @@ class V3ChannelActivity : V3Activity() {
             finish()
             return
         }
-        Secure6.set(this, !ch.isPublic)
+        Secure6.set(this, ch.protect)
         refreshStories(false)
         JumpTo.take(ch.id)?.let { p -> scroll.post { jumpToPost(p) } }
         // Verified (or not any more) meanwhile: the header shows it.
-        if (!removedMode && ch.verified != shownVerified && !selecting) setScreen(build(), s.surfaceContainer, s.surfaceContainer)
+        if (!removedMode && (ch.verified != shownVerified || look() != shownEs) && !selecting) msgCache.clear()
+        if (!removedMode && (ch.verified != shownVerified || look() != shownEs) && !selecting) setScreen(build(), s.surfaceContainer, s.surfaceContainer)
         // v35: the channel's interest is chosen once (when it's made); it no longer pops up inside the channel.
         VideoQueue.onPosted = { job, p ->
             if (!isFinishing && job.channel == ch.id) {
-                if (ch.posts.none { it.id == p.id }) ch.posts.add(p)
+                val at = ch.posts.indexOfFirst { it.id == p.id }
+                if (at < 0) ch.posts.add(p) else if (job.replace != 0L) { ch.posts[at] = p; note(Tx48.replaceDone) }
                 ch.posts.sortBy { it.id }
                 Demo.save(this)
                 ch.version++
@@ -237,7 +242,7 @@ class V3ChannelActivity : V3Activity() {
             shownVersion = ch.version
             renderPosts()
         }
-        if (ch.cloud) ReadMarks.seen(this, ch)
+        if (ch.cloud) { if (firstUnreadId == 0) firstUnreadId = ReadMarks.firstUnread(this, ch); ReadMarks.seen(this, ch) }
         // Server channel: fresh posts now; then the live line (pulse) brings each new post at once.
         Cloud.onChange = { if (!isFinishing && ch.version != shownVersion) redraw() }
         handler.removeCallbacks(refreshLoop)
@@ -275,11 +280,14 @@ class V3ChannelActivity : V3Activity() {
 
     /** v35: the server pinged: this channel changed, fetch it now (no waiting for the next round). */
     private val pulseHere: (Long, String) -> Unit = { id, k ->
-        if (::ch.isInitialized && id == ch.id && !isFinishing && k in setOf("post", "edit", "del", "pin")) {
-            handler.removeCallbacks(refreshLoop)
-            handler.post(refreshLoop)
+        if (::ch.isInitialized && id == ch.id && !isFinishing && k in setOf("post", "edit", "del", "pin", "rx")) {
+            if (Pulse.consumeEv(id, k)) redraw() // already applied from the live line: no fetch
+            else {
+                handler.removeCallbacks(refreshLoop)
+                handler.post(refreshLoop)
+            }
         }
-        if (::ch.isInitialized && id == ch.id && !isFinishing && (k == "dm" || k == "dmin")) DmButton.refresh(this, ch)
+        if (::ch.isInitialized && id == ch.id && !isFinishing && k == "dm") DmButton.bump(ch.id)
         if (::ch.isInitialized && id == ch.id && !isFinishing && k == "story") {
             ChExtra.put(this, ch.id, "story", System.currentTimeMillis() + 86_400_000L)
             refreshStories(true)
@@ -337,6 +345,7 @@ class V3ChannelActivity : V3Activity() {
         if (ChBan.has(this, ch.id)) return buildBanned()
         removedMode = false
         shownVerified = ch.verified
+        shownEs = look()
         val root = column().apply { setBackgroundColor(s.surface) }
 
         // Top bar: normal (back, avatar, title, search / edit) and search (back, field, clear) in one place.
@@ -349,19 +358,19 @@ class V3ChannelActivity : V3Activity() {
             setPadding(dp(4), dp(4), dp(8), dp(4))
             setOnClickListener { open(V3ChannelInfoActivity::class.java, ch.id) }
         }
-        headAvatar = AvatarView(this, ch.title, 40, ch.photoPath).apply { moving = true }
+        headAvatar = AvatarView(this, ch.title, 42, ch.photoPath).apply { moving = true }
         // v35: a ring around the picture while the channel has a story (tap = watch it).
         val ring = StoryRing(this)
-        ring.addView(headAvatar, flp(dp(40), dp(40), Gravity.CENTER))
+        ring.addView(headAvatar, flp(dp(42), dp(42), Gravity.CENTER))
+        ring.watch = longArrayOf(ch.id) // v45: turns while this channel's story goes up, red if it failed.
         storyRing = ring
-        head.addView(ring, lp(dp(42), dp(42)))
+        head.addView(ring, lp(dp(44), dp(44)))
         val texts = column()
         // v35: the name keeps the normal text colour (Appearance colours the picture's background, not the name).
-        headTitle = text(ch.title, Ty.titleMedium, s.onSurface, 1)
+        headTitle = text(ch.title, Ty.titleMedium, s.onSurface, 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END; setSingleLine(true) }
         headSub = SubscribersLine(this, Ty.labelMedium, s.onSurfaceVariant)
         // The name, with the gold badge (Passkal channel) or the check (verified) right after it.
-        val titleRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
-        headTitle.maxWidth = resources.displayMetrics.widthPixels - dp(200)
+        val titleRow = NameRow(this)
         titleRow.addView(headTitle, lp(WRAP, WRAP))
         if (ch.official) {
             val badge = OfficialBadge(this)
@@ -464,10 +473,10 @@ class V3ChannelActivity : V3Activity() {
         root.addView(ads, lp(MATCH, WRAP))
         showAd()
         // v35: boosting is in ⋮ and on the channel's page (cards), no bar on top.
-        // v35: a channel just made: its interest is chosen now, once (it can't be skipped).
-        if (Interests.askFor == ch.id) {
-            Interests.askFor = 0L
-            root.postDelayed({ if (!isFinishing && Interests.missing(ch)) InterestSheet(this, ch, required = true) { }.show() }, 500)
+        // v47: your channel on the server without its categories (made with an older app, or the sheet was
+        // closed): the whole-screen choice, which can't be skipped (back leaves the channel).
+        if (Interests.missing(ch)) {
+            root.postDelayed({ if (!isFinishing && Interests.missing(ch)) InterestScreen.require(this, ch) }, 500)
         }
 
         // Pinned messages (up to 3): one shows at a time; a tap jumps to it and shows the next.
@@ -521,7 +530,6 @@ class V3ChannelActivity : V3Activity() {
             val c = Composer3(this, s, onPhotos = { openPhotoSheet() }, onFiles = { openFileSheet() }, onSend = { t, e -> postText(t, e) }, onVoice = { startVoice() })
             composer = c
             c.voiceTouch = { e -> voiceTouch(e) }
-            c.onSticker = { StickerSheet(this) { path -> sendSticker(path) }.show() }
             if (ch.cloud) c.setBell(SilentBell(this, s, ch.id))
             if (ch.cloud && Backend.REMOTE) {
                 c.onSchedule = { t, e ->
@@ -719,6 +727,7 @@ class V3ChannelActivity : V3Activity() {
 
     /** Only the newest messages are built when the chat opens (fast); older ones come in as you scroll up. */
     private var shownMax = 40
+    private var firstUnreadId = 0 // first post newer than the read mark when the channel was opened (0 = none)
     private var windowStart = 0
     private var growing = false
 
@@ -735,20 +744,36 @@ class V3ChannelActivity : V3Activity() {
         }
     }
 
+    private val msgCache = HashMap<Int, Pair<String, MessageView>>()
+
+    private fun msgSig(p: Post, o: Post?, n: Post?): String = buildString {
+        append(p.id).append('|').append(p.text).append('|').append(p.ents).append('|').append(p.edited).append('|').append(p.pending)
+        append('|').append(p.views).append('|').append(p.cmt).append('|').append(p.faces.joinToString(",")).append('|').append(p.media?.id)
+        append('|').append(p.imagePath).append('|').append(p.album.size).append('|').append(p.localAlbum.size).append('|').append(p.call)
+        append('|').append(p.rx).append('|').append(p.myRx).append('|').append(p.reactions.joinToString(",") { it.emoji + it.count + it.chosen })
+        append('|').append(o?.id).append('|').append(n?.id).append('|').append(p.notice).append('|').append(ch.prot).append('|').append(ch.verified)
+        append('|').append(ch.owned).append('|').append(ch.posts.firstOrNull() === p).append('|').append(ChExtra.es(this@V3ChannelActivity, ch.id)).append('|').append(selecting).append('|').append(p in picked).append('|').append(ch.pins.any { it.id == p.id })
+    }
+
     private fun renderPosts() {
         if (removedMode || !::col.isInitialized) return
+        msgCache.keys.retainAll(ch.posts.map { it.id }.toSet())
         col.removeAllViews()
         posts.clear()
-        val list = ch.posts
+        val list = Notices45.merged(this, ch)
+        shownList = list
         val start = if (searching) 0 else max(0, list.size - shownMax)
         windowStart = start
         if (ch.owned && start == 0) col.addView(dateChip(Txt.channelCreated))
-        if (list.isEmpty() && ch.cloud && !postsLoaded && Backend.REMOTE && VideoQueue.pendingFor(this, ch.id).isEmpty()) col.addView(Skeleton.bubbles(this, s), lp(MATCH, WRAP))
+        if (list.isEmpty() && (ch.lastPid > 0 || ch.topPid > 0) && ch.cloud && !postsLoaded && Backend.REMOTE && VideoQueue.pendingFor(this, ch.id).isEmpty()) col.addView(Skeleton.bubbles(this, s), lp(MATCH, WRAP))
         list.forEachIndexed { i, post ->
             if (i < start) return@forEachIndexed
             val older = list.getOrNull(i - 1)
             if (older == null || !Fmt2.sameDay(post.date, older.date)) col.addView(dateChip(Time3.day(this, post.date)))
-            val v = makeMessage(post, "")
+            if (post.cloud && post.id == firstUnreadId) col.addView(unreadChip())
+            val sig = msgSig(post, older, list.getOrNull(i + 1))
+            val hit = msgCache[post.id]
+            val v = if (hit != null && hit.first == sig && hit.second.post === post) hit.second else makeMessage(post, "").also { msgCache[post.id] = Pair(sig, it) }
             posts.add(v)
             col.addView(v, lp(MATCH, WRAP).apply { topMargin = dp(2) })
         }
@@ -792,6 +817,7 @@ class V3ChannelActivity : V3Activity() {
         val p = pins[pinIndex]
         val row = row().apply {
             gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
             setPadding(dp(12), dp(6), dp(4), dp(6))
             background = ripple(s.onSurface, rounded(s.surfaceContainer, 0f), rounded(android.graphics.Color.WHITE, 0f))
             isClickable = true
@@ -886,7 +912,6 @@ class V3ChannelActivity : V3Activity() {
     }
 
     private fun pin(p: Post, on: Boolean) {
-        if (on && ch.pins.size >= 3 && ch.pins.none { it.id == p.id }) return errorNote(Tx6.pinsFull)
         Cloud.pinPost(this, ch, p, on) { err ->
             if (isFinishing) return@pinPost
             if (err == "pins_full") return@pinPost errorNote(Tx6.pinsFull)
@@ -897,7 +922,7 @@ class V3ChannelActivity : V3Activity() {
     }
 
     private fun makeMessage(post: Post, pop: String): MessageView {
-        val list = ch.posts
+        val list = if (shownList.isEmpty()) ch.posts else shownList
         val i = list.indexOf(post)
         val older = list.getOrNull(i - 1)
         val newer = list.getOrNull(i + 1)
@@ -908,6 +933,7 @@ class V3ChannelActivity : V3Activity() {
             onRebuild = { old, p -> replaceMessage(old, p) },
             popRx = pop,
             onReact = { mv, code -> reactFromMenu(mv, code) },
+            showHead = ch.cloud && ch.posts.firstOrNull() === post,
         ).also { mv ->
             if (selecting) {
                 mv.selectTap = { togglePick(it) }
@@ -940,6 +966,8 @@ class V3ChannelActivity : V3Activity() {
     }
 
     private fun togglePick(mv: MessageView) {
+        // v45: a notice from the Passkal team is never chosen (it has its own menu).
+        if (mv.post.notice.isNotEmpty()) return
         if (cmtPick && (!mv.post.cloud || mv.post.pending != 0)) return
         if (cmtPick) pickTouched = true
         if (!picked.remove(mv.post)) picked.add(mv.post)
@@ -989,6 +1017,7 @@ class V3ChannelActivity : V3Activity() {
             val local = list.filter { !(it.cloud && Backend.REMOTE) }
             // Gone from the screen at once; the server is told after. If it refuses, they come back.
             val finish = {
+                Playback.gone(ch, list)
                 list.forEach { p ->
                     ch.posts.remove(p)
                     if (p !in cloud) {
@@ -1056,6 +1085,20 @@ class V3ChannelActivity : V3Activity() {
     private fun sameBlock(a: Post, b: Post?): Boolean =
         b != null && Fmt2.sameDay(a.date, b.date) && abs(a.date - b.date) <= 5 * 60L
 
+    /** Divider above the first post that was unread when the channel opened. */
+    private fun unreadChip(): View {
+        val box = FrameLayout(this).apply { setPadding(dp(12), dp(10), dp(12), dp(10)) }
+        val line = View(this).apply { setBackgroundColor(alpha(s.accent, 0.35f)) }
+        box.addView(line, flp(MATCH, dp(1), Gravity.CENTER))
+        val chip = text(Tx3.unreadPosts, Ty.labelMedium, s.accent).apply {
+            gravity = Gravity.CENTER
+            background = rounded(s.surface, dpf(16f))
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+        }
+        box.addView(chip, flp(WRAP, WRAP, Gravity.CENTER))
+        return box
+    }
+
     private fun dateChip(label: String): View {
         val box = FrameLayout(this).apply { setPadding(0, dp(10), 0, dp(10)) }
         val chip = text(label, Ty.labelMedium, s.onSurfaceVariant).apply {
@@ -1072,13 +1115,23 @@ class V3ChannelActivity : V3Activity() {
         if (cmtPick) return togglePick(v)
         // v35: nothing to copy or delete while it's still going up (only "send again" once it failed).
         if (v.post.pending == 1) return
+        // v45: a notice to you only: copy or delete it, nothing else.
+        if (v.post.notice.isNotEmpty()) return noticeMenu(v)
         if (searching) hideKeyboard()
         val actions = ArrayList<SheetAction>()
         val plain = RichText.plain(v.text)
-        if (plain.isNotBlank()) actions.add(SheetAction(Txt.copy, R.drawable.ic_content_copy) { copyNote(plain, Txt.messageCopied) })
+        if (plain.isNotBlank() && !ch.protect) actions.add(SheetAction(Txt.copy, R.drawable.ic_content_copy) { copyNote(plain, Txt.messageCopied) })
         if (v.post.pending == 2) actions.add(SheetAction(Tx6.sendAgain, R.drawable.ic_refresh) { sendAgain(v.post) })
-        if (ch.cloud && v.post.cloud && v.post.pending == 0 && Backend.REMOTE) actions.add(SheetAction(Tx35.copyPostLink, R.drawable.ic_link) { PostLinks.copy(this, ch, v.post) })
-        if ((ch.can("edit") || ch.can("post")) && plain.isNotBlank() && v.post.pending == 0) actions.add(SheetAction(Tx6.editPost, R.drawable.ic_edit) { editPost(v.post) })
+        if (ch.isPublic && ch.cloud && !ch.e2ee && v.post.pending == 0 && (plain.isNotBlank() || v.photo != null) && Demo.channels.any { it.cloud && it.isPublic && it.can("post") && !it.official }) {
+            val shareText = plain
+            val sharePhoto = v.photo
+            actions.add(SheetAction(Tx65.share, R.drawable.ic_send) { ShareToStorySheet(this, shareText, sharePhoto, ch).show() })
+        }
+        if (ch.isPublic) PostLinks.warm(this, ch, v.post)
+        if (ch.isPublic && ch.cloud && v.post.cloud && v.post.pending == 0 && Backend.REMOTE) actions.add(SheetAction(Tx35.copyPostLink, R.drawable.ic_link) { PostLinks.copy(this, ch, v.post) })
+        // v48: a sent video can also be given words, or replaced by another video (cut, with its own caption).
+        val sentVideo = ch.cloud && v.post.cloud && Backend.REMOTE && v.post.media?.kind == "video" && v.post.album.isEmpty() && v.post.media?.round != true
+        if ((ch.can("edit") || ch.can("post")) && (plain.isNotBlank() || sentVideo) && v.post.pending == 0) actions.add(SheetAction(Tx6.editPost, R.drawable.ic_edit) { editPost(v.post) })
         // v35: selecting is for deleting several at once (only those who may delete).
         if (v.post.pending == 0 && ch.can("del")) actions.add(SheetAction(Tx6.selectMsg, R.drawable.ic_check) { startSelect(v.post) })
         if (ch.can("pin") && ch.cloud && v.post.cloud && v.post.pending == 0) {
@@ -1094,11 +1147,33 @@ class V3ChannelActivity : V3Activity() {
         MessageMenu.show(this, s, v, v.bubble, actions, v.touchX, v.touchY, header)
     }
 
+    /** v45: a notice from the Passkal team (only you see it): Copy, and Delete after asking. */
+    private fun noticeMenu(v: MessageView) {
+        if (searching) hideKeyboard()
+        val actions = ArrayList<SheetAction>()
+        val plain = RichText.plain(v.text)
+        if (plain.isNotBlank() && !ch.protect) actions.add(SheetAction(Txt.copy, R.drawable.ic_content_copy) { copyNote(plain, Txt.messageCopied) })
+        if (Backend.REMOTE) actions.add(SheetAction(Tx45.noticeDelete, R.drawable.ic_delete, danger = true) { askDeleteNotice(v.post) })
+        if (actions.isEmpty()) return
+        MessageMenu.show(this, s, v, v.bubble, actions, v.touchX, v.touchY, null)
+    }
+
+    private fun askDeleteNotice(p: Post) {
+        Confirm35.show(this, s, Tx45.noticeDeleteTitle, Tx45.noticeDeleteBody, Txt.delete, Txt.cancel, danger = true) {
+            Notices45.delete(this, p) { err ->
+                if (isFinishing) return@delete
+                if (err != null) return@delete errorNote(Cloud.message(err))
+                note(Tx45.noticeDeleted)
+                renderPosts()
+            }
+        }
+    }
+
     private fun openPhoto(v: MessageView, from: View?) {
         val src = v.photo ?: return
         hideKeyboard()
         val sub = Time3.day(this, v.post.date) + " · " + Time3.message(this, v.post.date)
-        val viewer = ChannelPhotoViewer3(this, src, from, ch.title, sub, RichText.plain(v.text))
+        val viewer = ChannelPhotoViewer3(this, src, from, ch.title, sub, RichText.plain(v.text), !ch.protect)
         viewer.setRich(null, v.post)
         // Every picture of the channel that is on this phone, in order: swipe left / right through them.
         val pages = ArrayList<PhotoSource>()
@@ -1297,7 +1372,7 @@ class V3ChannelActivity : V3Activity() {
 
     /** Round video message: front camera in a circle (camera + mic are asked for the first time). */
     private fun startRound() {
-        if (RoomMicGuard.busy()) return errorNote(Tx6.voiceInRoom)
+        if (RoomMicGuard.busy()) return BusyCard(this, Tx48.voiceBusyTitle, Tx48.voiceInCallText).show()
         if (!(Backend.REMOTE && ch.cloud)) return errorNote(Cloud.message("network"))
         if (!Cam.has(this)) return errorNote(Tx6.camNone)
         if (roundRec != null) return
@@ -1311,9 +1386,10 @@ class V3ChannelActivity : V3Activity() {
             return
         }
         VoicePlayer.stop()
-        val r = RoundRecorder(this, s, onDone = { f, st, en -> postRound(f, st, en) }, onClose = { roundRec = null })
+        val r = RoundRecorder(this, s, onDone = { f, st, en -> postRound(f, st, en) }, onClose = { roundRec = null; RecState48.round = false })
         host.addView(r, flp(MATCH, MATCH))
         roundRec = r
+        RecState48.round = true
         r.begin()
     }
 
@@ -1334,7 +1410,10 @@ class V3ChannelActivity : V3Activity() {
     }
 
     /** Camera: a photo goes to the photo editor, then out; a video goes to the video editor, then up. */
+    fun canSchedule(): Boolean = Backend.REMOTE && ch.cloud && ch.can("post")
+
     private fun openCamera() {
+        Sched.nextAt = 0L
         V34CameraActivity.open(this) { kind, path, _ ->
             if (isFinishing) return@open
             if (kind == "photo") {
@@ -1351,7 +1430,7 @@ class V3ChannelActivity : V3Activity() {
                     if (isFinishing) return@runOnUiThread
                     if (info == null) return@runOnUiThread errorNote(Tx6.videoBad)
                     MediaEditor.video(this, path, info) { edits, caption ->
-                        VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, path, caption, edits))
+                        VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, path, caption, edits, sched = Sched.takeNext()))
                         renderPosts()
                         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
                     }
@@ -1362,16 +1441,17 @@ class V3ChannelActivity : V3Activity() {
 
     private fun startVoice(held: Boolean = false) {
         val c = composer ?: return
-        if (RoomMicGuard.busy()) return errorNote(Tx6.voiceInRoom)
+        if (RoomMicGuard.busy()) return BusyCard(this, Tx48.voiceBusyTitle, Tx48.voiceInCallText).show()
         if (!(Backend.REMOTE && ch.cloud)) return errorNote(Cloud.message("network"))
         withPermission(android.Manifest.permission.RECORD_AUDIO) { ok ->
             if (!ok || isFinishing) return@withPermission
-            if (RoomMicGuard.busy()) return@withPermission errorNote(Tx6.voiceInRoom)
+            if (RoomMicGuard.busy()) return@withPermission BusyCard(this, Tx48.voiceBusyTitle, Tx48.voiceInCallText).show()
             VoicePlayer.stop()
             val panel = RecordPanel(this, s, onClose = {
                 voicePanel = null
                 composer?.hideRecorder()
-            }, onSend = { file, dur, wave -> postVoice(file, dur, wave) }, held = held)
+            }, onSend = { file, dur, wave -> postVoice(file, dur, wave) }, held = held,
+                onSchedule = if (ch.can("post")) ({ file, dur, wave, at -> scheduleVoice(file, dur, wave, at) }) else null)
             c.showRecorder(panel)
             if (!panel.begin()) {
                 c.hideRecorder()
@@ -1379,6 +1459,17 @@ class V3ChannelActivity : V3Activity() {
                 return@withPermission
             }
             voicePanel = panel
+        }
+    }
+
+    private fun scheduleVoice(file: java.io.File, dur: Int, wave: String, at: Long) {
+        val app = applicationContext
+        note(Tx3.sending)
+        Transfer.upload(app, file, "voice", "voice.m4a", "audio/mp4", mapOf("X-Dur" to dur.toString(), "X-Wave" to wave)) { u ->
+            try { file.delete() } catch (e: Throwable) {}
+            if (isFinishing) return@upload
+            if (!u.ok) return@upload errorNote(Cloud.message(u.error))
+            Sched.addMedia(this, ch, "", org.json.JSONObject().put("id", u.id), null, at) {}
         }
     }
 
@@ -1393,6 +1484,7 @@ class V3ChannelActivity : V3Activity() {
     }
 
     private fun pickVideo() {
+        Sched.nextAt = 0L
         // One video as before, or several pieces at once: up to 2 videos with up to 8 pictures = one album.
         val i = android.content.Intent(android.content.Intent.ACTION_GET_CONTENT).apply {
             type = "*/*"
@@ -1417,6 +1509,7 @@ class V3ChannelActivity : V3Activity() {
 
     /** One video: copied, then its editor (trim, crop, caption…), then it goes up in the queue. */
     private fun openVideo(uri: Uri, caption: String) {
+        Sched.nextAt = 0L
         run {
             note(Tx6.videoOpening)
             val app = applicationContext
@@ -1427,7 +1520,7 @@ class V3ChannelActivity : V3Activity() {
                     if (isFinishing) return@runOnUiThread
                     if (path == null || info == null) return@runOnUiThread errorNote(Tx6.videoBad)
                     MediaEditor.video(this, path, info, caption = caption) { edits, cap ->
-                        VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, path, cap, edits))
+                        VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, path, cap, edits, sched = Sched.takeNext()))
                         renderPosts()
                         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
                     }
@@ -1467,7 +1560,7 @@ class V3ChannelActivity : V3Activity() {
                     if (i >= vids.size) {
                         if (photos.size + done.size < 2) {
                             val (p, _, ed) = done.first()
-                            VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, p, caption, ed))
+                            VideoQueue.add(this, VideoJob("v" + System.currentTimeMillis(), ch.id, p, caption, ed, sched = Sched.takeNext()))
                         } else {
                             AlbumQueue.start(this, ch, photos, done, caption)
                             if (photos.isNotEmpty()) DailyPhotos.add(this, photos.size)
@@ -1539,10 +1632,6 @@ class V3ChannelActivity : V3Activity() {
                 setPadding(dp(3), dp(3), dp(3), dp(3))
             }
             box.addView(grid, FrameLayout.LayoutParams(w, grid.heightPx))
-            box.addView(FrameLayout(this).apply {
-                background = oval(0x80000000.toInt())
-                addView(LoadingIndicator(this@V3ChannelActivity, android.graphics.Color.WHITE), flp(dp(28), dp(28), Gravity.CENTER))
-            }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER))
             val holder = FrameLayout(this).apply { setPadding(dp(12), dp(4), dp(12), dp(4)) }
             holder.addView(box, FrameLayout.LayoutParams(WRAP, WRAP, if (rtl3) Gravity.END else Gravity.START))
             col.addView(holder, lp(MATCH, WRAP))
@@ -1603,19 +1692,45 @@ class V3ChannelActivity : V3Activity() {
     private fun openPhotoSheet() {
         hideKeyboard()
         val cloud = Backend.REMOTE && ch.cloud
-        PhotoSheet3(
-            this, single = false, onSend = { uris, caption -> postPhotos(uris, caption) }, onVideo = if (cloud) ({ pickVideo() }) else null,
+        // v40: what was already typed goes with the picture or the video (as its caption), like Telegram.
+        val draft = composer?.draftText().orEmpty().take(Limits.CAPTION)
+        val used = { composer?.clearText(); Unit }
+        val sheet = PhotoSheet3(
+            this, single = false, onSend = { uris, caption -> used(); postPhotos(uris, caption) }, onVideo = if (cloud) ({ pickVideo() }) else null,
             onCamera = if (cloud) ({ openCamera() }) else null, onFile = if (Rules6.FILES_ON && Features.files) ({ openFileSheet() }) else null,
-            onVideoPick = if (cloud) ({ u -> openVideo(u, "") }) else null,
-            onMixed = if (cloud) ({ p, v, cap -> mixedAlbum(p, v, cap) }) else null,
-        ).show()
+            onVideoPick = if (cloud) ({ u -> used(); openVideo(u, draft) }) else null,
+            onMixed = if (cloud) ({ p, v, cap -> used(); mixedAlbum(p, v, cap) }) else null,
+            onSchedule = if (cloud && ch.can("post")) ({ uris, cap, at -> used(); schedulePhotos(uris, cap, at) }) else null,
+        )
+        if (draft.isNotEmpty()) sheet.captionText = draft
+        sheet.show()
     }
 
-    /** v38: a sticker goes out as a normal picture. */
-    private fun sendSticker(path: String) {
+    /** v48: pictures uploaded now, posted by the server at [at] (up to 8 in one album). */
+    private fun schedulePhotos(uris: List<Uri>, caption: String, at: Long) {
+        if (uris.isEmpty()) return
+        val app = applicationContext
+        note(Tx3.sending)
         Thread {
-            val f = Stickers.toFile(this, path)
-            runOnUiThread { if (f != null && !isFinishing) postPhotos(listOf(Uri.fromFile(f)), "") }
+            val paths = uris.take(8).mapNotNull { SafeImages.import(app, it) }
+            runOnUiThread {
+                if (paths.isEmpty()) return@runOnUiThread
+                val ups = paths.map { Cloud.EarlyUp(this, it) }
+                val items = arrayOfNulls<org.json.JSONObject>(ups.size)
+                var left = ups.size
+                var bad: String? = null
+                ups.forEachIndexed { i, up ->
+                    up.then { id, err ->
+                        if (id == null) bad = err ?: "network" else items[i] = org.json.JSONObject().put("id", id).put("thumb", up.thumb)
+                        left--
+                        if (left == 0) {
+                            if (bad != null) return@then errorNote(Cloud.message(bad))
+                            if (items.size == 1) Sched.addMedia(this, ch, caption, items[0], null, at) {}
+                            else Sched.addMedia(this, ch, caption, null, org.json.JSONArray().also { a -> items.forEach { a.put(it) } }, at) {}
+                        }
+                    }
+                }
+            }
         }.start()
     }
 
@@ -1691,14 +1806,15 @@ class V3ChannelActivity : V3Activity() {
             val pics = items.filter { it.mime.startsWith("image/") && !it.mime.contains("svg") && FileSafety.ext(it.name) in setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp") }
             val files = items.filter { it !in pics }
             var err: String? = null
+            val at = Sched.takeNext()
             files.forEachIndexed { i, f ->
-                val e = FileQueue.add(this, ch.id, f, if (i == files.size - 1 && pics.isEmpty()) caption else "")
+                val e = FileQueue.add(this, ch.id, f, if (i == files.size - 1 && pics.isEmpty()) caption else "", at)
                 if (e != null) err = e
             }
             err?.let { errorNote(Cloud.message(it)) }
             if (files.isNotEmpty()) renderPosts()
             if (pics.isEmpty()) return
-            return postFilesOld(pics, caption)
+            return postPhotos(pics.map { it.uri }, caption)
         }
         postFilesOld(items, caption)
     }
@@ -1810,6 +1926,7 @@ class V3ChannelActivity : V3Activity() {
 
     /** Puts back messages the server refused to delete. */
     private fun restorePosts(list: List<Post>) {
+        list.forEach { Tombs.drop(it.id) }
         list.forEach { p -> if (ch.posts.none { it === p || (p.id != 0 && it.id == p.id) }) ch.posts.add(p) }
         ch.posts.sortBy { it.id }
         Demo.save(this)
@@ -1823,6 +1940,7 @@ class V3ChannelActivity : V3Activity() {
             val row = posts.firstOrNull { it.post === post }
             val done = {
                 ch.posts.remove(post)
+                Playback.gone(ch, listOf(post))
                 if (!keepFiles) {
                     Images.delete(post.imagePath)
                     AttachStore.remove(this, ch, post)
@@ -1859,8 +1977,8 @@ class V3ChannelActivity : V3Activity() {
         // v35: the Passkal channel can be reported like any other. Leaving is on the channel's page,
         // deleting in its settings ("Add members" is gone: the link does that).
         // v35: boost (a card with what it is and how many), for channels that aren't yours.
-        if (ch.cloud && !ch.owned && !ch.official) items.add(SheetAction(Tx35.boostTitle, R.drawable.ic_bolt) { BoostSheet(this, ch) { }.show() })
-        if (!ch.owned) items.add(SheetAction(Tx6.report, R.drawable.ic_flag) { ReportSheet(this, ch).show() })
+        if (ch.cloud && !Boosts.own(this, ch) && !ch.official) items.add(SheetAction(Tx35.boostTitle, R.drawable.ic_bolt) { BoostSheet(this, ch) { }.show() })
+        if (!ch.owned) items.add(SheetAction(Tx6.report, R.drawable.ic_flag) { if (!ch.isPublic && ch.cloud && !ch.official) PrivateReportSheet(this, ch).show() else ReportSheet(this, ch).show() })
         TopMenu.show(this, s, anchor, items)
     }
 
@@ -2003,8 +2121,8 @@ class Composer3(
     private val onVoice: (() -> Unit)? = null,
 ) : LinearLayout(act) {
     private val bar = act.row()
-    private val micIcon = SvgIcon(act, Icons20.MIC, s.onSurfaceVariant)
-    private val roundIcon = SvgIcon(act, Icons34.ROUND_VIDEO, s.onSurfaceVariant)
+    private val micIcon = SvgIcon(act, Icons20.MIC, s.onSurface)
+    private val roundIcon = SvgIcon(act, Icons34.ROUND_VIDEO, s.onSurface)
     /** v34: the button records round videos instead of voice (a tap switches). */
     var roundMode = false
         private set
@@ -2025,8 +2143,6 @@ class Composer3(
     /** v35: hold send → "Schedule message" (channel staff). */
     var onSchedule: ((String, String) -> Unit)? = null
     private var photoBtn: View? = null
-    private var stickerBtn: View? = null
-    var onSticker: (() -> Unit)? = null
     private var fileBtn: View? = null
     private val featuresChanged: () -> Unit = { applyFeatures() }
 
@@ -2039,7 +2155,6 @@ class Composer3(
     /** The dashboard's switches: photos & videos, files, voices, round videos. */
     fun applyFeatures() {
         photoBtn?.visibility = if (Features.media) View.VISIBLE else View.GONE
-        stickerBtn?.visibility = if (Features.media) View.VISIBLE else View.GONE
         fileBtn?.visibility = if (Features.files) View.VISIBLE else View.GONE
         if (!Features.round && roundMode) toggleRound()
         if (!Features.voice && !ready) {
@@ -2111,17 +2226,8 @@ class Composer3(
         emojiBtn.contentDescription = Tx6.emojiButton
         emojiBtn.setOnClickListener { togglePanel() }
         field.addView(emojiBtn, 0, lp(act.dp(44), act.dp(48)))
-        // v38: stickers, right beside the pictures.
-        stickerBtn = FrameLayout(act).apply {
-            background = rippleRound(s.onSurface, act.dpf(20f))
-            contentDescription = Tx35.stickers
-            isClickable = true
-            setOnClickListener { onSticker?.invoke() }
-            addView(SvgIcon(act, Stickers.ICON, s.onSurfaceVariant), FrameLayout.LayoutParams(act.dp(24), act.dp(24), Gravity.CENTER))
-        }
-        field.addView(stickerBtn, lp(act.dp(40), act.dp(48)))
+        // v38: one button for pictures (files are chosen from the same place).
         field.addView(photoBtn)
-        fileBtn?.let { field.addView(it) }
         // Typing again (tap in the box): back to the keyboard.
         input.setOnTouchListener { _, e ->
             if (e.actionMasked == android.view.MotionEvent.ACTION_UP && panel?.visibility == View.VISIBLE) showKeyboard()
@@ -2141,12 +2247,13 @@ class Composer3(
             val sc = onSchedule
             if (!ready || sc == null) return@setOnLongClickListener false
             send.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            MgMenu.show(send, s, listOf(SheetAction(Tx35.schedSend, R.drawable.ic_clock) {
+            try {
                 val raw = input.text.toString()
                 val t = raw.trim()
-                if (t.isEmpty()) return@SheetAction
-                sc(t, Ents.fromEditable(input.text, raw.indexOf(t).coerceAtLeast(0), t.length))
-            }))
+                if (t.isNotEmpty()) sc(t, Ents.fromEditable(input.text, raw.indexOf(t).coerceAtLeast(0), t.length))
+            } catch (e: Throwable) {
+                Watch.caught(e, "v3_Channel.kt:schedLong")
+            }
             true
         }
         // Hold the mic to record (slide to the trash to delete, up to lock); a quick tap records hands-free.
@@ -2262,6 +2369,9 @@ class Composer3(
     fun clearText() {
         input.setText("")
     }
+
+    /** v40: the text typed so far (it becomes the caption of a picture or video picked next). */
+    fun draftText(): String = input.text.toString().trim()
 
     private fun submit() {
         val raw = input.text.toString()

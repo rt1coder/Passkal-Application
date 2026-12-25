@@ -78,7 +78,19 @@ object TopMenu {
 
 /** Private channels: no screenshots, no screen recording, hidden in the recent-apps preview. */
 object Secure6 {
+    /** Screens that must block (private channels), whatever the "Block screenshots" setting says. */
+    private val must = java.util.WeakHashMap<Activity, Boolean>()
+
     fun set(act: Activity, on: Boolean) {
+        must[act] = on
+        apply(act)
+    }
+
+    /** v44: blocked when this screen needs it, or when "Block screenshots" is on for the whole app. */
+    fun apply(act: Activity) {
+        val on = must[act] == true || ShotGuard.all(act)
+        val has = act.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        if (on == has) return
         if (on) act.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else act.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
@@ -123,7 +135,7 @@ object LeaveFlow {
 object PublicLink {
     const val HOST = "passkal"
     /** The link people outside the app can open (a page with "Open in Passkal" / download). */
-    const val WEB = "https://passkalcom.web.app/c/"
+    const val WEB = "https://passkal.cc.cd/c/"
 
     fun of(username: String): String = WEB + username
 

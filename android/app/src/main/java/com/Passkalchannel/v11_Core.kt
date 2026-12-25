@@ -88,12 +88,14 @@ object BanEnd {
 
 object InternalLink {
     private val rx = Regex(
-        "^(?:(?:https?://)?(?:www\\.)?passkal(?:\\.com)?/|https?://passkalcom\\.web\\.app/c/|passkal://c/)@?(\\+[A-Za-z0-9]{8,32}|[A-Za-z][A-Za-z0-9_]{4,14})/?$",
+        "^(?:(?:https?://)?(?:www\\.)?passkal(?:\\.com)?/|https?://passkal\\.cc\\.cd/c/|https?://passkalcom\\.web\\.app/c/|passkal://c/)@?(\\+[A-Za-z0-9]{8,32}|[A-Za-z][A-Za-z0-9_]{4,14})/?$",
         RegexOption.IGNORE_CASE,
     )
 
     /** A link's channel part ("name" / "+code") from outside the app (V18LinkActivity). */
     fun openPart(act: V3Activity, part: String) = open(act, PublicLink.HOST + "/" + part)
+
+    private val joiningNow = HashSet<String>()
 
     fun matches(url: String): Boolean = rx.matches(url.trim())
 
@@ -109,19 +111,13 @@ object InternalLink {
             }
         }
         if (part.startsWith("+")) {
-            Cloud.openInvite(act, PublicLink.HOST + "/" + part) { ch, err ->
-                if (act.isFinishing) return@openInvite
-                when {
-                    err == "channel_banned" -> BannedSheet(act, ChBan.lastTitle).show()
-                    // Private, needs the owner's approval, not a member yet: only the picture, the name and "Ask to join".
-                    ch != null && !Cloud.inviteMember && Cloud.inviteApprove && Demo.channels.none { it.id == ch.id && (it.owned || !it.preview) } ->
-                        PrivateJoinSheet(act, ch, Cloud.inviteAsked).show()
-                    else -> show(ch)
-                }
-            }
+            if (!joiningNow.add(part)) return
+            val sh = PrivateJoinSheet(act, null, false, part) { found -> show(found) }
+            sh.onClosed = { joiningNow.remove(part) }
+            sh.show()
         } else {
             // v38: the official channel is in everyone's list (the web search never shows it): opened from there.
-            if (part.equals("ThePsskal", true) || part.equals("ThePasskal", true)) {
+            if (part.equals("Passkal", true) || part.equals("ThePsskal", true) || part.equals("ThePasskal", true)) {
                 Demo.channels.firstOrNull { it.official }?.let {
                     act.open(V3ChannelActivity::class.java, it.id)
                     return
@@ -147,7 +143,7 @@ object InternalLink {
  * o / n count UTF-16 characters, the same on the phone and on the server.
  */
 object Ents {
-    const val LINK_MAX = 30
+    const val LINK_MAX = 150
 
     /**
      * t: b bold, i italic, u underline, x crossed out, c code, p code block (g = language), q quote,
@@ -190,6 +186,38 @@ object Ents {
         if (u.any { it.isWhitespace() || it in "<>\"'`\\" }) return false
         val host = u.removePrefix("https://").substringBefore('/').substringBefore('?').substringBefore('#')
         return host.contains('.') && !host.contains('@') && host.length >= 3
+    }
+
+    /**
+     * v48: the text and its formatting exactly as the server will keep them. The server takes out "\r" and trims the
+     * text, so every offset moves with it; whatever the server would refuse (outside the text, a link that is not
+     * allowed, links or emoji over each other, more than 50) is dropped here, and the words are sent as plain text
+     * instead of the whole message failing with "links only" for a stray mark.
+     */
+    fun fit(text: String, json: String): Pair<String, String> {
+        val map = IntArray(text.length + 1)
+        val sb = StringBuilder(text.length)
+        for (i in text.indices) {
+            map[i] = sb.length
+            if (text[i] != '\r') sb.append(text[i])
+        }
+        map[text.length] = sb.length
+        val clean = sb.toString()
+        val t = clean.trim()
+        val lead = if (t.isEmpty()) 0 else clean.indexOf(t)
+        val kept = ArrayList<E>()
+        for (e in parse(json)) {
+            if (e.o < 0 || e.n < 1 || e.o >= text.length) continue
+            val a = map[e.o] - lead
+            val b = map[minOf(e.o + e.n, text.length)] - lead
+            if (a < 0 || b <= a || b > t.length) continue
+            if (e.t == "l" && !linkOk(e.u)) continue
+            if (e.t == "e" && (!PkStore.isId(e.i) || b - a > 16)) continue
+            if ((e.t == "l" || e.t == "e") && kept.any { it.t == e.t && a < it.o + it.n && it.o < b }) continue
+            kept.add(E(e.t, a, b - a, e.u, e.i, e.g))
+            if (kept.size >= 50) break
+        }
+        return Pair(t, toJson(kept))
     }
 
     /** A message with formatting, ready for a TextView (links go through [onLink] = LinkGuard). */

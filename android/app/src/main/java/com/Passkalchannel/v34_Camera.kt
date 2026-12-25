@@ -103,11 +103,11 @@ object Cam {
     }
 }
 
-/** The round shutter: white ring; a tap shoots, a long press records (it turns into a red square). */
+/** The round shutter: white ring; a tap shoots, a long press records (it turns into a graphite square). */
 class ShutterButton(ctx: Context) : View(ctx) {
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private val prog = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = 0xFFFF3B30.toInt(); strokeCap = Paint.Cap.ROUND }
+    private val prog = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeCap = Paint.Cap.ROUND }
     private val box = RectF()
     private var rec = 0f
     var progress = 0f
@@ -134,7 +134,7 @@ class ShutterButton(ctx: Context) : View(ctx) {
             c.drawArc(box, -90f, 360f * progress.coerceIn(0f, 1f), false, prog)
         }
         val inner = r - context.dpf(7f)
-        fill.color = if (rec > 0.5f) 0xFFFF3B30.toInt() else Color.WHITE
+        fill.color = if (rec > 0.5f) 0xFF202022.toInt() else Color.WHITE
         val half = inner * (1f - 0.45f * rec)
         val corner = half * (1f - 0.7f * rec)
         box.set(cx - half, cy - half, cx + half, cy + half)
@@ -150,12 +150,12 @@ class ShutterButton(ctx: Context) : View(ctx) {
 class V34CameraActivity : V3Activity() {
     companion object {
         const val MAX_MS = 20 * 60 * 1000L
-        fun open(act: BaseActivity, done: (kind: String, path: String, durMs: Long) -> Unit) {
+        fun open(act: BaseActivity, report: Boolean = false, done: (kind: String, path: String, durMs: Long) -> Unit) {
             if (!Cam.has(act)) return act.snack(Tx6.camNone)
             act.withPermission(android.Manifest.permission.CAMERA) { ok ->
                 if (!ok) return@withPermission act.snack(Tx6.camDenied)
                 LockGate.expectExternal()
-                act.launch(Intent(act, V34CameraActivity::class.java)) { code, data ->
+                act.launch(Intent(act, V34CameraActivity::class.java).putExtra("report", report)) { code, data ->
                     if (code != RESULT_OK || data == null) return@launch
                     val path = data.getStringExtra("path") ?: return@launch
                     if (!File(path).exists()) return@launch
@@ -188,6 +188,8 @@ class V34CameraActivity : V3Activity() {
     private var busy = false
     private var downAt = 0L
     private var longStarted = false
+    private val reportMode by lazy { intent.getBooleanExtra("report", false) }
+    private val maxMs get() = if (reportMode) 120_000L else MAX_MS
     private val longPress = Runnable { longStarted = true; startVideo() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -211,7 +213,7 @@ class V34CameraActivity : V3Activity() {
         top.addView(round(SvgIcon(this, Icons34.CLOSE, Color.WHITE), Txt.close) { onBackPressedCompat() })
         timer.gravity = Gravity.CENTER
         timer.visibility = View.INVISIBLE
-        timer.background = rounded(alpha(0xFFFF3B30.toInt(), 0.9f), dpf(12f))
+        timer.background = rounded(alpha(0xFF202022.toInt(), 0.85f), dpf(12f))
         timer.setPadding(dp(10), dp(3), dp(10), dp(3))
         val mid = FrameLayout(this)
         mid.addView(timer, flp(WRAP, WRAP, Gravity.CENTER))
@@ -316,7 +318,7 @@ class V34CameraActivity : V3Activity() {
                 main.removeCallbacks(longPress)
                 when {
                     recording != null && !longStarted -> stopVideo()
-                    recording == null && !longStarted -> takePhoto()
+                    recording == null && !longStarted -> if (reportMode) startVideo() else takePhoto()
                     // Held to start: it keeps going (hands free); a tap stops it.
                     else -> hint.text = Tx6.camTapStop
                 }
@@ -401,8 +403,8 @@ class V34CameraActivity : V3Activity() {
         if (recording == null) return
         val ms = SystemClock.elapsedRealtime() - recStart
         timer.text = Cam.clock(ms)
-        shutter.progress = ms.toFloat() / MAX_MS
-        if (ms >= MAX_MS) return stopVideo()
+        shutter.progress = ms.toFloat() / maxMs
+        if (ms >= maxMs) return stopVideo()
         main.postDelayed(ticker, 250)
     }
 
@@ -533,7 +535,7 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
             c.drawArc(r, -90f, 360f * f.coerceIn(0f, 1f), false, p)
         }
     }
-    private val dot = View(a).apply { background = rounded(0xFFE53935.toInt(), a.dpf(5f)) }
+    private val dot = View(a).apply { background = rounded(Color.WHITE, a.dpf(5f)) }
     private val timeText = a.text("0:00,0", Ty.titleSmall, s.onSurface, 1)
     private val hintText = a.text(Tx6.roundHint, Ty.labelMedium, s.onSurfaceVariant, 1).apply {
         gravity = Gravity.CENTER
@@ -598,14 +600,22 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
         addView(tools, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).apply { bottomMargin = barH + a.dp(16); marginStart = a.dp(16) })
 
         pauseBtn = FrameLayout(a).apply {
-            background = rippleRound(Color.WHITE, a.dpf(24f), 0x73000000)
+            background = rippleRound(Color.WHITE, a.dpf(24f), GREEN)
+            elevation = a.dpf(3f)
             contentDescription = Tx35.roundPause
             isClickable = true
             setOnClickListener { stopTo(TO_REVIEW) }
-            addView(SvgIcon(a, Icons20.PAUSE, Color.WHITE), flp(a.dp(24), a.dp(24), Gravity.CENTER))
+            // v39: a green pill with its word (pause, then trim or record more), like the send button.
+            val r = a.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(a.dp(14), 0, a.dp(18), 0)
+            }
+            r.addView(SvgIcon(a, Icons20.PAUSE, Color.WHITE), android.widget.LinearLayout.LayoutParams(a.dp(22), a.dp(22)))
+            r.addView(a.text(Tx35.roundPause, Ty.labelLarge, Color.WHITE, 1), android.widget.LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = a.dp(6) })
+            addView(r, flp(WRAP, MATCH, Gravity.CENTER))
             visibility = View.INVISIBLE
         }
-        addView(pauseBtn, flp(a.dp(48), a.dp(48), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = barH + a.dp(16); marginEnd = a.dp(16) })
+        addView(pauseBtn, flp(WRAP, a.dp(48), Gravity.BOTTOM or Gravity.END).apply { bottomMargin = barH + a.dp(16); marginEnd = a.dp(16) })
 
         // The bar at the bottom: red dot + time, "Cancel" (or how to cancel / lock), send.
         sendBtn = roundBtn(Icons20.SEND, GREEN, Txt.send) { if (state == REVIEW) sendReview() else stopTo(TO_SEND) }
@@ -941,8 +951,18 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
         applyFlash()
         val ms = partMs.last()
         val t = TrimBar(a, s, f.absolutePath, ms)
-        t.onChange = { st, _ -> try { mp?.seekTo(st.toInt()) } catch (e: Throwable) {} }
-        t.onDrag = { at -> try { mp?.seekTo(at.toInt()) } catch (e: Throwable) {} }
+        // v39: moving the strip pauses the clip and jumps only to nearby key frames, a few times a second
+        // (a seek on every finger move jammed the player and garbled the picture); letting go plays from the start.
+        t.onDrag = { at -> scrub(at) }
+        t.onChange = { st, _ ->
+            scrubbing = false
+            try {
+                mp?.let {
+                    if (android.os.Build.VERSION.SDK_INT >= 26) it.seekTo(st, android.media.MediaPlayer.SEEK_CLOSEST) else it.seekTo(st.toInt())
+                    it.start()
+                }
+            } catch (e: Throwable) {}
+        }
         trimHost.removeAllViews()
         trimHost.addView(t, flp(MATCH, MATCH))
         trim = t
@@ -983,6 +1003,20 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
     }
 
     private val looper = Runnable { loop() }
+    private var scrubbing = false
+    private var lastSeek = 0L
+
+    private fun scrub(at: Long) {
+        val p = mp ?: return
+        scrubbing = true
+        try {
+            if (p.isPlaying) p.pause()
+            val now = SystemClock.uptimeMillis()
+            if (now - lastSeek < 90) return
+            lastSeek = now
+            if (android.os.Build.VERSION.SDK_INT >= 26) p.seekTo(at, android.media.MediaPlayer.SEEK_PREVIOUS_SYNC) else p.seekTo(at.toInt())
+        } catch (e: Throwable) {}
+    }
 
     private fun loop() {
         main.removeCallbacks(looper)
@@ -990,7 +1024,7 @@ class RoundRecorder(private val a: V3Activity, private val s: Mg, private val on
         val t = trim
         try {
             val pos = p.currentPosition.toLong()
-            if (t != null) {
+            if (t != null && !scrubbing) {
                 if (pos >= t.end || pos < t.start - 300) p.seekTo(t.start.toInt())
                 t.playhead = pos
                 ringView.f = (pos - t.start).toFloat() / maxOf(1L, t.end - t.start)
@@ -1202,6 +1236,16 @@ class CameraTile(private val a: BaseActivity) : FrameLayout(a) {
     private var pv: Preview? = null
     private var provider: ProcessCameraProvider? = null
 
+    private companion object {
+        var liveProv: ProcessCameraProvider? = null
+        var livePrev: Preview? = null
+        fun drop() {
+            val pr = livePrev
+            livePrev = null
+            try { if (pr != null) liveProv?.unbind(pr) } catch (e: Throwable) {}
+        }
+    }
+
     init {
         setBackgroundColor(0xFF1C1C1E.toInt())
         preview.setScaleType(PreviewView.ScaleType.FILL_CENTER)
@@ -1218,10 +1262,13 @@ class CameraTile(private val a: BaseActivity) : FrameLayout(a) {
             if (p == null || !isAttachedToWindow) return@provider
             provider = p
             try {
+                drop()
                 val prev = Preview.Builder().build()
                 prev.setSurfaceProvider(preview.surfaceProvider)
                 p.bindToLifecycle(a, CameraSelector.DEFAULT_BACK_CAMERA, prev)
                 pv = prev
+                liveProv = p
+                livePrev = prev
             } catch (e: Throwable) {
                 Watch.caught(e, "v34_Camera.kt:tile")
             }
@@ -1232,6 +1279,7 @@ class CameraTile(private val a: BaseActivity) : FrameLayout(a) {
         val prev = pv ?: return
         pv = null
         try { provider?.unbind(prev) } catch (e: Throwable) {}
+        if (livePrev === prev) livePrev = null
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {

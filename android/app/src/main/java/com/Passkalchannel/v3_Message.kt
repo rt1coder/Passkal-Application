@@ -58,6 +58,8 @@ class MessageView(
     private val popRx: String = "",
     /** Tapping a chip: the screen sends it (and finds this message again even if it was redrawn). */
     private val onReact: ((MessageView, String) -> Unit)? = null,
+    /** v56: the first post of the channel carries the channel's name (with its badge / moving emoji) on top. */
+    private val showHead: Boolean = false,
 ) : LinearLayout(act) {
     /** The text as shown (demo posts get tidier texts with real code blocks). */
     val text: String = if (post.call.isNotEmpty()) CallText.of(act, post.call) else DemoText3.of(ch, post)
@@ -157,10 +159,11 @@ class MessageView(
             pressed()
             true
         }
-        if (ViewCounter.markSeen(act, ch, post)) Cloud.queueView(act, ch, post)
+        // v45: a notice to you only is not a post: no view is counted.
+        if (post.notice.isEmpty() && ViewCounter.markSeen(act, ch, post)) Cloud.queueView(act, ch, post)
 
         val rtl = act.rtl3
-        val big = act.dpf(18f)
+        val big = act.dpf(17f)
         val small = act.dpf(6f)
         val tailW = act.dp(7)
         val screen = act.resources.displayMetrics.widthPixels
@@ -188,13 +191,13 @@ class MessageView(
         val hasMedia = src != null || video != null || remote != null
         // Pictures keep their own size; text bubbles adapt to how long the text is.
         val maxW = if (hasMedia) baseW
-        else BubbleWidth.of(act, text, hasCode, baseW, wideW, act.text("", Ty.bodyLarge, textColor).paint)
+        else BubbleWidth.of(act, text, hasCode, baseW, wideW, act.text("", Ty.post, textColor).paint)
         val onlyPhoto = hasMedia && fileAtt == null && blocks.isEmpty() && !hasReactions
         val withTail = !joinsNewer && !onlyPhoto
         attachment = att
 
         bubble = CappedColumn(act, maxW + tailW)
-        bubble.background = BubbleDrawable(s.surfaceContainerHigh, big, small, tailW.toFloat(), joinsOlder, joinsNewer, withTail, rtl)
+        bubble.background = BubbleDrawable(MessageBubble.fill(s), big, small, tailW.toFloat(), joinsOlder, joinsNewer, withTail, rtl)
         bubble.setPaddingRelative(tailW, 0, 0, 0)
         bubble.isClickable = true
         bubble.isLongClickable = true
@@ -348,11 +351,6 @@ class MessageView(
                 frame.addView(meta, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(act.dp(8), act.dp(8), act.dp(8), act.dp(8)) })
             }
             // v35: going up: a turning ring in the middle of the picture (no "saving…" text).
-            if (post.pending == 1) {
-                val up = FrameLayout(act).apply { background = oval(0x80000000.toInt()); tag = "uploading" }
-                up.addView(LoadingIndicator(act, Color.WHITE), flp(act.dp(34), act.dp(34), Gravity.CENTER))
-                frame.addView(up, flp(act.dp(52), act.dp(52), Gravity.CENTER))
-            }
             bubble.addView(frame, LayoutParams(pw, ph))
             photoView = pic
         } else if (hasCode) {
@@ -451,7 +449,7 @@ class MessageView(
                     val rich = b.ents.isNotEmpty()
                     val sp = if (rich) Ents.render(s, b.text, b.ents) { url -> LinkGuard.open(act, s, url) }
                     else RichText3.paragraph(s, b.text) { url -> LinkGuard.open(act, s, url) }
-                    val box = if (rich && Ents.hasSpoiler(b.ents)) act.spoilerText(sp, Ty.bodyLarge, textColor) else act.text(sp, Ty.bodyLarge, textColor)
+                    val box = if (rich && Ents.hasSpoiler(b.ents)) act.spoilerText(sp, Ty.post, textColor) else act.text(sp, Ty.post, textColor)
                     if (rich) PkSpanCtx.host(box)
                     val tv = box.apply {
                         textDirection = View.TEXT_DIRECTION_FIRST_STRONG
@@ -520,6 +518,15 @@ class MessageView(
         if (ch.cloud && post.cloud && post.pending == 0 && post.cmt >= 0) {
             bubble.addView(CommentsRow(act, s, ch, post), LayoutParams(MATCH, WRAP))
         }
+        if (showHead && post.pending == 0) {
+            val head = act.row().apply { gravity = Gravity.CENTER_VERTICAL }
+            val room = (act.resources.displayMetrics.widthPixels * 0.80f).toInt() - act.dp(24 + 4 + 16 + 4 + 18)
+            head.addView(act.text(ch.title, Ty.titleSmall, if (s.dark) Color.WHITE else s.onSurface, 2).apply { maxWidth = room; ellipsize = android.text.TextUtils.TruncateAt.END }, LayoutParams(WRAP, WRAP))
+            if (ch.official || ch.verified) head.addView(OfficialBadge(act), LayoutParams(act.dp(16), act.dp(16)).apply { marginStart = act.dp(4) })
+            val es = ChExtra.es(act, ch.id)
+            if (es.isNotEmpty() && PkStore.isId(es) && !PkStore.blocked(es)) head.addView(PkView(act, es, loop = true), LayoutParams(act.dp(18), act.dp(18)).apply { marginStart = act.dp(4) })
+            bubble.addView(head, 0, LayoutParams(WRAP, WRAP).apply { setMargins(act.dp(12), act.dp(8), act.dp(12), 0) })
+        }
         addView(bubble, LayoutParams(WRAP, WRAP))
     }
 
@@ -583,13 +590,22 @@ class MessageView(
         val r = act.row()
         r.gravity = Gravity.CENTER_VERTICAL
         r.layoutDirection = layoutDirection
-        r.addView(act.icon(R.drawable.ic_visibility, color, 15).apply { translationY = act.dpf(0.5f) })
-        r.addView(act.text(ViewCounter.format(ViewCounter.count(act, ch, post)), Ty.labelSmall, color, 1).apply {
-            textDirection = View.TEXT_DIRECTION_LTR
-        }, LayoutParams(WRAP, WRAP).apply {
-            marginStart = act.dp(3)
-            marginEnd = act.dp(8)
-        })
+        if (post.notice.isNotEmpty()) {
+            // v45: a notice from the Passkal team: "only you can see this" in place of the views.
+            r.addView(act.icon(R.drawable.ic_lock, color, 13).apply { translationY = act.dpf(0.5f) })
+            r.addView(act.text(Tx45.noticeOnlyYou, Ty.labelSmall, color, 1), LayoutParams(WRAP, WRAP).apply {
+                marginStart = act.dp(3)
+                marginEnd = act.dp(8)
+            })
+        } else {
+            r.addView(act.icon(R.drawable.ic_visibility, color, 15).apply { translationY = act.dpf(0.5f) })
+            r.addView(act.text(ViewCounter.format(ViewCounter.count(act, ch, post)), Ty.labelSmall, color, 1).apply {
+                textDirection = View.TEXT_DIRECTION_LTR
+            }, LayoutParams(WRAP, WRAP).apply {
+                marginStart = act.dp(3)
+                marginEnd = act.dp(8)
+            })
+        }
         if (post.edited) {
             r.addView(act.text(Txt.edited, Ty.labelSmall, color, 1), LayoutParams(WRAP, WRAP).apply { marginEnd = act.dp(5) })
         }
@@ -603,13 +619,6 @@ class MessageView(
 
     private fun paintState(mark: android.widget.ImageView, color: Int) {
         when (post.pending) {
-            1 -> {
-                mark.visibility = View.VISIBLE
-                mark.setImageResource(R.drawable.ic_clock)
-                mark.setColorFilter(color)
-                mark.animate().rotationBy(360f).setDuration(1600).setInterpolator(android.view.animation.LinearInterpolator())
-                    .withEndAction { if (post.pending == 1) paintState(mark, color) }.start()
-            }
             2 -> {
                 mark.visibility = View.VISIBLE
                 mark.animate().cancel()
@@ -715,8 +724,11 @@ class ProgressRing(ctx: Context) : View(ctx) {
     var progress = 0f
         set(value) {
             field = value
+            // v46: the arc glides toward new values (eased on each spin step); going back to 0 is instant.
+            if (value <= 0f || value < shown) shown = value
             invalidate()
         }
+    private var shown = 0f
     private var spin = 0f
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -732,15 +744,19 @@ class ProgressRing(ctx: Context) : View(ctx) {
 
     fun turn(deg: Float) {
         spin = deg
+        shown += (progress - shown) * 0.22f
+        if (progress - shown < 0.002f) shown = progress
         invalidate()
     }
+
+    private val box = RectF()
 
     override fun onDraw(canvas: Canvas) {
         if (progress <= 0f) return
         val pad = context.dpf(4f)
-        val r = RectF(pad, pad, width - pad, height - pad)
-        canvas.drawOval(r, track)
-        canvas.drawArc(r, -90f + spin, 360f * progress.coerceIn(0.02f, 1f), false, arcPaint)
+        box.set(pad, pad, width - pad, height - pad)
+        canvas.drawOval(box, track)
+        canvas.drawArc(box, -90f + spin, 360f * shown.coerceIn(0.02f, 1f), false, arcPaint)
     }
 }
 
@@ -791,13 +807,24 @@ class DownloadOverlay(ctx: Context, label: String) : FrameLayout(ctx) {
         chip.text = String.format(Locale.US, "%d%%", (f * 100).roundToInt())
     }
 
-    /** Download failed: back to the button (tap to try again). */
+    /** Download failed: back to the button, which now says so (tap to try again) and gives a small shake. */
     fun fail() {
         spinner?.cancel()
         running = false
         ring.progress = 0f
-        chip.text = label0
+        chip.text = Tx46d.tapRetry
         iconView.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start()
+        val circle = iconView.parent as? View ?: return
+        circle.animate().cancel()
+        circle.translationX = 0f
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 360
+            addUpdateListener {
+                val t = it.animatedFraction
+                circle.translationX = context.dpf(6f) * (1f - t) * kotlin.math.sin(t * 4f * Math.PI.toFloat() * 2f)
+            }
+            start()
+        }
     }
 
     override fun onDetachedFromWindow() {

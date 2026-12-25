@@ -21,6 +21,7 @@ object ChannelPeek {
         val s = a.s
         val d = Dialog(a)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        if (ch.protect) d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         val card = a.column().apply {
             background = rounded(s.surface, a.dpf(26f))
             clipToOutline = true
@@ -36,7 +37,11 @@ object ChannelPeek {
         }
         head.addView(AvatarView(a, ch.title, 42, ch.photoPath), LinearLayout.LayoutParams(a.dp(42), a.dp(42)))
         val t = a.column()
-        t.addView(a.text(ch.title, Ty.titleMedium, s.onSurface, 1))
+        val nameRow = NameRow(a)
+        nameRow.addView(a.text(ch.title, Ty.titleMedium, s.onSurface, 1).apply { ellipsize = android.text.TextUtils.TruncateAt.END; setSingleLine(true) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        if (ch.official || ch.verified) nameRow.addView(OfficialBadge(a), LinearLayout.LayoutParams(a.dp(16), a.dp(16)).apply { marginStart = a.dp(5) })
+        EmojiStatus.into(a, ch, EmojiStatus.host(a, nameRow), 18, tap = false)
+        t.addView(nameRow, LinearLayout.LayoutParams(MATCH, WRAP))
         t.addView(a.text(Fmt2.subscribers(ChannelPrefs.subscribers(a, ch)), Ty.bodySmall, s.onSurfaceVariant, 1))
         head.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = a.dp(12) })
         card.addView(head, LinearLayout.LayoutParams(MATCH, WRAP))
@@ -151,13 +156,15 @@ object ChannelPeek {
         val text = if (p.call.isNotEmpty()) "" else p.text
         if (text.isNotBlank()) {
             val sp: CharSequence = if (p.ents.isNotEmpty()) Ents.render(s, text, p.ents) { } else text
-            b.addView(a.text(sp, Ty.bodyMedium, s.onSurface).apply {
+            val tv = a.text(sp, Ty.bodyMedium, s.onSurface).apply {
                 maxWidth = maxW
                 maxLines = 12
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 textDirection = View.TEXT_DIRECTION_FIRST_STRONG
                 setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(2))
-            }, LinearLayout.LayoutParams(WRAP, WRAP))
+            }
+            if (p.ents.isNotEmpty()) PkSpanCtx.host(tv)
+            b.addView(tv, LinearLayout.LayoutParams(WRAP, WRAP))
         }
         b.addView(a.text(Time3.message(a, p.date), Ty.labelSmall, s.onSurfaceVariant, 1).apply {
             setPadding(a.dp(12), a.dp(2), a.dp(12), a.dp(8))

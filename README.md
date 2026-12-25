@@ -89,3 +89,17 @@ Passkal is released under the Passkal Attribution Licence (see `LICENSE`). You m
 
 
 Developer Essam Mohamed instagram: https://instagram.com/Essam_Root
+
+## License
+
+Passkal is free software licensed under the GNU General Public License,
+version 2 or (at your option) any later version (GPL-2.0-or-later). See
+`LICENSE` for the full text and `NOTICE` for attribution, including the
+Telegram Android design principles and dimensions adapted in the channel
+messaging UI. No Telegram code, assets, or branding are included; the
+Passkal name and duck logo are trademarks not covered by the GPL.
+
+Source snapshot note (2026-12-25): this repository is being refreshed to
+the current app source. Binary assets (fonts, images, packed data) from
+the previous snapshot remain in place; the current text source sync may
+lag the development branch until the refresh completes.

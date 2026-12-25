@@ -230,6 +230,8 @@ object Ty {
     val titleMediumEmph = MgType(16f, 24f, 600, 0.15f)
     val titleSmall = MgType(14f, 20f, 500, 0.1f)
     val bodyLarge = MgType(16f, 24f, 400, 0.15f)
+    /** v40: a post's text, as in Telegram: 16 sp, tight lines (21 sp), no letter spacing. */
+    val post = MgType(16f, 21f, 400, 0f)
     val bodyMedium = MgType(14f, 20f, 400, 0.25f)
     val bodySmall = MgType(12f, 16f, 400, 0.4f)
     val labelLarge = MgType(14f, 20f, 500, 0.1f)
@@ -253,14 +255,12 @@ fun TextView.style(t: MgType, color: Int? = null, weight: Int = t.weight) {
     typeface = Ty.face(weight)
     letterSpacing = if (t.size > 0f) t.spacing / t.size else 0f
     includeFontPadding = false
-    if (Build.VERSION.SDK_INT >= 28) {
-        lineHeight = TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_SP, t.line * k, resources.displayMetrics,
-        ).roundToInt()
-    } else {
-        val px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, t.line * k, resources.displayMetrics)
-        setLineSpacing(px - paint.fontMetrics.let { it.descent - it.ascent }, 1f)
-    }
+    // v41: never tighter than the font itself (big phone fonts, monospace keys: lines drew over each other).
+    val want = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, t.line * k, resources.displayMetrics)
+    val natural = paint.fontMetrics.let { it.descent - it.ascent } * 1.08f
+    val px = maxOf(want, natural)
+    if (Build.VERSION.SDK_INT >= 28) lineHeight = px.roundToInt()
+    else setLineSpacing(maxOf(0f, px - paint.fontMetrics.let { it.descent - it.ascent }), 1f)
     if (color != null) setTextColor(color)
 }
 

@@ -51,8 +51,10 @@ object VideoOpen {
         InlineVideo.stop()
         VoicePlayer.stop()
         VideoHand.set(ch, post, m, f)
-        a.startActivity(Intent(a, V35VideoActivity::class.java))
-        a.overridePendingTransition(0, 0)
+        try {
+            a.startActivity(Intent(a, V35VideoActivity::class.java))
+            a.overridePendingTransition(0, 0)
+        } catch (e: Throwable) { Watch.caught(e, "v35_Video.kt:start") }
     }
 }
 
@@ -86,6 +88,7 @@ class V35VideoActivity : V3Activity() {
     private lateinit var preview: FrameLayout
     private lateinit var previewPic: ImageView
     private lateinit var previewTime: TextView
+    private lateinit var flash: SeekFlash46
     private var shown = true
     private var prepared = false
     private var wasPlaying = true
@@ -126,7 +129,7 @@ class V35VideoActivity : V3Activity() {
         ch = c; post = p; m = mm; file = f
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.BLACK))
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (!c.isPublic) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (c.protect) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         // Every screen shape: draw under the notch / punch-hole too; the controls keep to the safe area.
         if (Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply {
@@ -137,7 +140,10 @@ class V35VideoActivity : V3Activity() {
         build()
         setContentView(root)
         immersive()
-        open(Uri.fromFile(f))
+        try { open(Uri.fromFile(f)) } catch (e: Throwable) {
+            Watch.caught(e, "v35_Video.kt:open")
+            errorNote(Tx6.videoPlayError)
+        }
         main.post(tick)
         root.alpha = 0f
         root.animate().alpha(1f).setDuration(160).start()
@@ -154,6 +160,9 @@ class V35VideoActivity : V3Activity() {
         box.addView(surface, FrameLayout.LayoutParams(MATCH, MATCH))
         stage.addView(box, FrameLayout.LayoutParams(MATCH, MATCH, Gravity.CENTER))
         root.addView(stage, FrameLayout.LayoutParams(MATCH, MATCH))
+        // v46: the double-tap feedback (draws only; taps go through to the video).
+        flash = SeekFlash46(a)
+        root.addView(flash, FrameLayout.LayoutParams(MATCH, MATCH))
 
         top = a.row().apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -194,8 +203,19 @@ class V35VideoActivity : V3Activity() {
         times.addView(View(a), lp(0, 1, 1f))
         times.addView(timeR)
         controls.addView(times, lp(MATCH, WRAP))
+        val skipButton = { forward: Boolean, tap: () -> Unit ->
+            FrameLayout(a).apply {
+                isClickable = true
+                background = oval(0x22FFFFFF)
+                val ic = SvgIcon(a, Icons35.REPLAY, Color.WHITE)
+                if (forward) ic.scaleX = -1f
+                addView(ic, flp(a.dp(30), a.dp(30), Gravity.CENTER))
+                addView(a.text("10", Ty.labelSmall, Color.WHITE, 1).apply { textSize = 9f; includeFontPadding = false; textDirection = View.TEXT_DIRECTION_LTR }, flp(WRAP, WRAP, Gravity.CENTER).apply { topMargin = a.dp(2) })
+                setOnClickListener { tap() }
+            }
+        }
         val buttons = a.row().apply { gravity = Gravity.CENTER }
-        buttons.addView(round(Icons20.CHEVRON_LEFT, "10") { skip(-10_000) }, lp(a.dp(56), a.dp(56)))
+        buttons.addView(skipButton(false) { skip(-10_000) }, lp(a.dp(56), a.dp(56)))
         playIcon = SvgIcon(a, Icons20.PAUSE, Color.WHITE)
         val play = FrameLayout(a).apply {
             background = oval(0x33FFFFFF)
@@ -204,7 +224,7 @@ class V35VideoActivity : V3Activity() {
             setOnClickListener { togglePlay() }
         }
         buttons.addView(play, lp(a.dp(68), a.dp(68)).apply { setMargins(a.dp(24), 0, a.dp(24), 0) })
-        buttons.addView(round(Icons20.CHEVRON_RIGHT, "10") { skip(10_000) }, lp(a.dp(56), a.dp(56)))
+        buttons.addView(skipButton(true) { skip(10_000) }, lp(a.dp(56), a.dp(56)))
         controls.addView(buttons, lp(MATCH, WRAP).apply { topMargin = a.dp(6) })
         root.addView(controls, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
@@ -274,6 +294,7 @@ class V35VideoActivity : V3Activity() {
     /** Turning the phone: the same screen re-lays out (the video goes on, no restart). */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!::root.isInitialized) return
         root.requestApplyInsets()
         box.requestLayout()
         preview.visibility = View.GONE
@@ -288,8 +309,29 @@ class V35VideoActivity : V3Activity() {
         var downY = 0f
         var dragging = false
         var lastTap = 0L
+        var streakUntil = 0L
+        var streakLeft = false
         var vt: android.view.VelocityTracker? = null
+        // A jump by double tap; more taps on the same side soon after keep jumping (no need to double tap again).
+        fun jump(left: Boolean) {
+            if (!prepared) return
+            skip(if (left != rtl3) -10_000 else 10_000)
+            flash.show(!left, 10)
+            streakUntil = android.os.SystemClock.uptimeMillis() + 700
+            streakLeft = left
+        }
+        val zoomer = Zoomer(stage.context, surface, 4f)
         stage.setOnTouchListener { _, e ->
+            if (zoomer.touch(e)) {
+                if (dragging) {
+                    dragging = false
+                    stage.translationY = 0f
+                    stage.scaleX = 1f
+                    stage.scaleY = 1f
+                    root.background = android.graphics.drawable.ColorDrawable(Color.BLACK)
+                }
+                return@setOnTouchListener true
+            }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY; dragging = false
@@ -328,11 +370,15 @@ class V35VideoActivity : V3Activity() {
                         }
                     } else if (e.actionMasked == MotionEvent.ACTION_UP && abs(e.rawX - downX) < slop && abs(e.rawY - downY) < slop) {
                         val now = android.os.SystemClock.uptimeMillis()
-                        if (now - lastTap < 280) {
+                        val left = e.x < stage.width / 2f
+                        if (now < streakUntil && left == streakLeft) {
                             lastTap = 0
                             main.removeCallbacks(singleTap)
-                            val left = e.x < stage.width / 2f
-                            skip(if (left != rtl3) -10_000 else 10_000)
+                            jump(left)
+                        } else if (now - lastTap < 280) {
+                            lastTap = 0
+                            main.removeCallbacks(singleTap)
+                            jump(left)
                         } else {
                             lastTap = now
                             main.postDelayed(singleTap, 280)
@@ -469,6 +515,13 @@ class V35VideoActivity : V3Activity() {
         if (!prepared) return
         if (p.playbackState == androidx.media3.common.Player.STATE_ENDED) p.seekTo(0)
         if (p.isPlaying) p.pause() else p.play()
+        // v46: the round button gives a small press-and-spring so the tap is felt.
+        (playIcon.parent as? View)?.let { b ->
+            b.animate().cancel()
+            b.scaleX = 0.86f
+            b.scaleY = 0.86f
+            b.animate().scaleX(1f).scaleY(1f).setDuration(240).setInterpolator(android.view.animation.OvershootInterpolator(2.6f)).start()
+        }
         poke()
     }
 
@@ -503,7 +556,7 @@ class V35VideoActivity : V3Activity() {
     private fun save() {
         val c = ch ?: return
         val mm = m ?: return
-        if (!c.isPublic) return errorNote(Tx6.videoSavePrivate)
+        if (c.protect) return errorNote(Tx6.videoSavePrivate)
         note(Tx6.videoSaving)
         VideoSaver.save(this, mm) { ok -> if (ok) note(Tx6.videoSaved) else errorNote(Tx6.downloadFailed) }
     }
@@ -522,6 +575,13 @@ class V35VideoActivity : V3Activity() {
 
     /* ---------- the app goes to the background and back: paused, then shown again (never black) ---------- */
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        try { player?.pause() } catch (e: Throwable) {}
+        super.finish()
+        overridePendingTransition(0, 0)
+    }
+
     override fun onStop() {
         super.onStop()
         val p = player ?: return
@@ -539,6 +599,7 @@ class V35VideoActivity : V3Activity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        try { player?.clearVideoTextureView(surface) } catch (e: Throwable) {}
         try { player?.release() } catch (e: Throwable) {}
         player = null
         frames.execute { try { retriever?.release() } catch (e: Throwable) {}; retriever = null }

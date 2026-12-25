@@ -101,11 +101,18 @@ object RoundPlayer {
         emit()
     }
 
-    fun seek(fraction: Float) {
+    private var lastSeek = 0L
+
+    /** v39: while the finger moves, a few nearby-key-frame jumps a second; the exact place when it lets go. */
+    fun seek(fraction: Float, exact: Boolean = false) {
         val p = mp ?: return
         if (!prepared) return
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!exact && now - lastSeek < 90) return
+        lastSeek = now
         try {
-            p.seekTo((p.duration * fraction.coerceIn(0f, 1f)).toInt())
+            val ms = (p.duration * fraction.coerceIn(0f, 1f)).toLong()
+            if (android.os.Build.VERSION.SDK_INT >= 26) p.seekTo(ms, if (exact) MediaPlayer.SEEK_CLOSEST else MediaPlayer.SEEK_PREVIOUS_SYNC) else p.seekTo(ms.toInt())
         } catch (e: Throwable) {}
         emit()
     }
@@ -195,7 +202,7 @@ class RoundVideoView(
             override fun getOutline(v: View, o: Outline) = o.setOval(0, 0, v.width, v.height)
         }
         clipToOutline = true
-        setBackgroundColor(0xFF101418.toInt())
+        setBackgroundColor(0x33808890)
         Thumbs6.decode(m.thumb)?.let { pic.setImageBitmap(it) }
         addView(pic, LayoutParams(MATCH, MATCH))
         tv.alpha = 0f
@@ -218,7 +225,11 @@ class RoundVideoView(
                 return true
             }
             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {
-                if (tv.alpha < 1f) tv.animate().alpha(1f).setDuration(120).start()
+                if (tv.alpha < 1f) {
+                    tv.animate().alpha(1f).setDuration(120).start()
+                    pic.animate().alpha(0f).setDuration(160).start()
+                    setBackgroundColor(Color.TRANSPARENT)
+                }
             }
         }
         isClickable = true
@@ -306,7 +317,7 @@ class RoundVideoView(
                 downY = e.y
                 // A finger on the ring of the one playing: move through the video.
                 val d = Math.hypot((e.x - cx).toDouble(), (e.y - cy).toDouble())
-                seeking = active && d > width / 2f - a.dp(28)
+                seeking = active && d > width / 2f - a.dpf(30f)
                 if (seeking) {
                     parent?.requestDisallowInterceptTouchEvent(true)
                     seekTo(e)
@@ -319,15 +330,21 @@ class RoundVideoView(
             }
             MotionEvent.ACTION_UP -> if (seeking) {
                 seeking = false
+                seekTo(e, true)
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> if (seeking) {
+                seeking = false
+                seekTo(e, true)
                 return true
             }
         }
         return super.onTouchEvent(e)
     }
 
-    private fun seekTo(e: MotionEvent) {
+    private fun seekTo(e: MotionEvent, exact: Boolean = false) {
         val ang = Math.toDegrees(atan2((e.y - height / 2f).toDouble(), (e.x - width / 2f).toDouble())) + 90.0
-        RoundPlayer.seek((((ang + 360.0) % 360.0) / 360.0).toFloat())
+        RoundPlayer.seek((((ang + 360.0) % 360.0) / 360.0).toFloat(), exact)
     }
 
     override fun performClick(): Boolean {

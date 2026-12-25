@@ -53,6 +53,9 @@ class Post(
 
     /** Your own reaction on this post ("" = none). */
     var myRx = ""
+
+    /** v45: a notice from the Passkal team to you only (its id, "n" + 19 letters); "" = a real post. Never saved with the posts. */
+    var notice = ""
 }
 
 class Channel(
@@ -69,19 +72,35 @@ class Channel(
     /** Channel picture saved on this phone. */
     var photoPath: String? = null,
     var isPublic: Boolean = true,
+    var prot: Boolean = false,
     var inviteLink: String = "",
     /** True for channels you created: you can post, edit and delete. */
     val owned: Boolean = false,
     val createdAt: Long = System.currentTimeMillis() / 1000L,
 ) {
+    /** Nothing leaves this channel: no copy, no saving, no screenshots (private channels, or the owner turned it on). */
+    val protect: Boolean get() = !isPublic || prot
+
     /** The channel's other pictures (server keys, up to 9), shown one after another on its page. */
     var photoKeys: List<String> = emptyList()
+
+    /** Days left before an inactive private channel is deleted (only from the last 7 days; 0 = none). */
+    var idleLeft = 0
+
+    /** v63: a sealed private channel (end-to-end encrypted: the server cannot read it). */
+    var e2ee = false
+
+    /** v63: a sealed channel you joined but whose welcome has not come yet. */
+    var e2eeWait = false
 
     /** Discussions are on: every post has comments (from the server). */
     var discuss = false
 
     /** The channel's interest (owner only; required once): which ads may show in it. */
     var interest = ""
+
+    /** v47: all its interests (owner only; 1 to 3, the first = [interest]). */
+    var interests: List<String> = emptyList()
 
     /** You're an admin here: what you may do (from the server, which checks every action itself). */
     var perms: List<String> = emptyList()
@@ -110,6 +129,9 @@ class Channel(
 
     /** Number of the newest post on the server (for the unread count). */
     var lastPid = 0
+
+    /** v47: the highest post number the server ever gave here (deleted posts too), for the read mark. */
+    var topPid = 0
 
     /** The Passkal channel: everyone has it, only the Passkal team posts, it can't be left. */
     var official = false
@@ -233,9 +255,9 @@ object SampleChannels {
             about = "دروس ونصائح برمجة: Kotlin و Python وتطوير الويب.",
             subscribers = 87450, unread = 1, createdAt = ago(300 * DAY),
             posts = mutableListOf(
-                Post(1, ago(2 * DAY + 100), "نصيحة اليوم: اكتب الكود كأن الشخص الذي سيصونه يعرف عنوانك 😄",
+                Post(1, ago(2 * DAY + 100), "نصيحة اليوم: اكتب الشيفرة كأن من سيصونها يعرف عنوانك 😄",
                     reactions = mutableListOf(Reaction("😂", 940), Reaction("💯", 120))),
-                Post(2, ago(65), "درس جديد: أساسيات Git بعشر دقائق — commit و branch و merge 👇",
+                Post(2, ago(65), "درس جديد: أساسيات Git في عشر دقائق — commit و branch و merge 👇",
                     photo = intArrayOf(c(0xFF11998E), c(0xFF38EF7D)),
                     reactions = mutableListOf(Reaction("❤️", 356))),
             ),
@@ -263,7 +285,7 @@ object SampleChannels {
         ),
         Channel(
             id = 2006, title = "تطوير الويب", username = "webdev_ar_demo",
-            about = "HTML و CSS و JavaScript بالعربي 🌐",
+            about = "HTML و CSS و JavaScript بالعربية 🌐",
             subscribers = 39800, muted = true, createdAt = ago(150 * DAY),
             posts = mutableListOf(
                 Post(1, ago(5 * DAY), "CSS: لتوسيط عنصر بسهولة استخدم\n\ndisplay: grid; place-items: center;",

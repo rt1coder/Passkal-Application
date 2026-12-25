@@ -91,6 +91,7 @@ class VoiceRec(private val ctx: Context) {
         rec = r
         startedAt = System.currentTimeMillis()
         running = true
+        RecState48.voice = true
         true
     } catch (e: Throwable) {
         Watch.caught(e, "v20_Voice.kt:start")
@@ -148,15 +149,23 @@ class VoiceRec(private val ctx: Context) {
     }
 
     fun cancel() {
-        try { rec?.stop() } catch (e: Throwable) {}
-        release()
-        file.delete()
+        val r = rec
+        rec = null
+        running = false
+        RecState48.voice = false
+        val f = file
+        Thread {
+            try { r?.stop() } catch (e: Throwable) {}
+            try { r?.release() } catch (e: Throwable) {}
+            f.delete()
+        }.start()
     }
 
     private fun release() {
         try { rec?.release() } catch (e: Throwable) {}
         rec = null
         running = false
+        RecState48.voice = false
     }
 }
 
@@ -215,6 +224,8 @@ class RecordPanel(
     private val onClose: () -> Unit,
     private val onSend: (File, Int, String) -> Unit,
     held: Boolean = false,
+    /** v48: a long press on Send: the voice message is posted later. */
+    private val onSchedule: ((File, Int, String, Long) -> Unit)? = null,
 ) : LinearLayout(a) {
     /** Started by holding the mic: slide toward the trash to delete, slide up to lock (then pause/resume/send by tap). */
     private var holding = held
@@ -223,15 +234,24 @@ class RecordPanel(
     private var pillArrow: View? = null
     private val rec = VoiceRec(a)
     private val main = Handler(Looper.getMainLooper())
-    private val dot = RecDot(a, s.error)
+    private val dot = RecDot(a, android.graphics.Color.WHITE)
     private val timer = a.text("0:00", Ty.titleSmall, s.onSurface, 1).apply { textDirection = View.TEXT_DIRECTION_LTR }
     private val wave = LiveWave(a, s.primary)
     private val pauseIcon = SvgIcon(a, Icons20.PAUSE, s.onSurfaceVariant)
     private val pauseBtn = FrameLayout(a)
     private val sendBtn = FrameLayout(a)
-    private val trash = SvgIcon(a, Icons20.DELETE, s.error)
+    private var schedAt = 0L
+    private val trash = SvgIcon(a, Icons20.DELETE, s.onSurfaceVariant)
     private var done = false
     private var limitShown = false
+    private var keep = 1f
+    private val trimBar = TrimWave(a, s.primary, s.onSurfaceVariant, { rec.levels.toList() }).apply {
+        visibility = View.GONE
+        onUser = { p ->
+            keep = (p / 1000f).coerceAtLeast(0.02f)
+            timer.text = Waves.time(((rec.elapsedMs() * keep) / 1000).toInt())
+        }
+    }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -274,6 +294,7 @@ class RecordPanel(
         field.addView(dot, lp(a.dp(10), a.dp(10)))
         field.addView(timer, lp(WRAP, WRAP).apply { marginStart = a.dp(8); marginEnd = a.dp(10) })
         field.addView(wave, lp(0, a.dp(30), 1f))
+        field.addView(trimBar, lp(0, a.dp(30), 1f))
         hint.text = (if (a.rtl3) "›  " else "‹  ") + Tx6.voiceSlideCancel
         hint.gravity = Gravity.CENTER
         field.addView(hint, lp(0, WRAP, 1f))
@@ -288,6 +309,10 @@ class RecordPanel(
         sendBtn.contentDescription = Txt.send
         sendBtn.addView(SvgIcon(a, Icons20.SEND, s.onPrimary), flp(a.dp(22), a.dp(22), Gravity.CENTER))
         sendBtn.setOnClickListener { finish(true) }
+        if (onSchedule != null) sendBtn.setOnLongClickListener {
+            if (!holding && !done) Sched.pickTime(a, s) { at -> schedAt = at; finish(true) }
+            true
+        }
         addView(sendBtn, lp(a.dp(48), a.dp(48)).apply { marginStart = a.dp(6) })
         drawMode()
     }
@@ -304,7 +329,7 @@ class RecordPanel(
         if (!holding || done) return
         val toTrash = (if (a.rtl3) dx else -dx).coerceAtLeast(0f)
         val up = (-dy).coerceAtLeast(0f)
-        val cancelAt = width * 0.32f
+        val cancelAt = maxOf(width * 0.32f, a.dpf(80f))
         val lockAt = a.dpf(96f)
         val dir = if (a.rtl3) 1f else -1f
         hint.translationX = dir * toTrash * 0.6f
@@ -394,14 +419,23 @@ class RecordPanel(
     private fun togglePause() {
         if (rec.paused) {
             if ((rec.elapsedMs() / 1000) >= VoiceRec.MAX_SEC) return a.note(Tx6.voiceLimit)
+            keep = 1f
+            trimBar.visibility = View.GONE
+            wave.visibility = View.VISIBLE
             rec.resume()
-        } else rec.pause()
+        } else {
+            rec.pause()
+            keep = 1f
+            trimBar.progress = 1000
+            trimBar.visibility = View.VISIBLE
+            wave.visibility = View.GONE
+        }
         drawPause()
     }
 
     private fun drawPause() {
         pauseIcon.set(if (rec.paused) Icons20.MIC else Icons20.PAUSE)
-        pauseIcon.color = if (rec.paused) s.error else s.onSurfaceVariant
+        pauseIcon.color = if (rec.paused) s.primary else s.onSurfaceVariant
         dot.blinking = !rec.paused
         pauseBtn.animate().scaleX(0.85f).scaleY(0.85f).setDuration(80).withEndAction {
             pauseBtn.animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(OvershootInterpolator(3f)).start()
@@ -416,10 +450,10 @@ class RecordPanel(
         main.removeCallbacks(tick)
         rec.cancel()
         a.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        trash.animate().rotation(-18f).setDuration(90).withEndAction {
-            trash.animate().rotation(18f).setDuration(120).withEndAction { trash.animate().rotation(0f).setDuration(90).start() }.start()
+        trash.animate().rotation(-18f).setDuration(50).withEndAction {
+            trash.animate().rotation(18f).setDuration(60).withEndAction { trash.animate().rotation(0f).setDuration(50).start() }.start()
         }.start()
-        animate().alpha(0f).translationY(a.dpf(20f)).setStartDelay(200).setDuration(200).withEndAction { onClose() }.start()
+        animate().alpha(0f).translationY(a.dpf(20f)).setStartDelay(60).setDuration(120).withEndAction { onClose() }.start()
     }
 
     fun cancelQuietly() {
@@ -436,8 +470,19 @@ class RecordPanel(
         done = true
         hidePill()
         main.removeCallbacks(tick)
-        val sec = ((rec.elapsedMs() + 500) / 1000).toInt().coerceAtMost(VoiceRec.MAX_SEC)
-        val ok = rec.stop()
+        val fullMs = rec.elapsedMs()
+        val cutKeep = if (rec.paused) keep else 1f
+        val sec0 = ((fullMs + 500) / 1000).toInt().coerceAtMost(VoiceRec.MAX_SEC)
+        var ok = rec.stop()
+        var sec = sec0
+        if (ok && send && cutKeep < 0.97f) {
+            val endMs = (fullMs * cutKeep).toLong()
+            if (AudioTrim.cut(rec.file, endMs)) {
+                sec = ((endMs + 500) / 1000).toInt().coerceAtMost(VoiceRec.MAX_SEC)
+                val n = (rec.levels.size * cutKeep).toInt().coerceAtLeast(1)
+                while (rec.levels.size > n) rec.levels.removeAt(rec.levels.size - 1)
+            }
+        }
         a.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (!send || !ok || sec < 1) {
             rec.file.delete()
@@ -450,7 +495,7 @@ class RecordPanel(
         wave.animate().translationY(-a.dpf(14f)).alpha(0f).setDuration(220).start()
         animate().alpha(0f).setStartDelay(160).setDuration(160).withEndAction {
             onClose()
-            onSend(rec.file, sec, packed)
+            if (schedAt > 0L && onSchedule != null) onSchedule.invoke(rec.file, sec, packed, schedAt) else onSend(rec.file, sec, packed)
         }.start()
     }
 }
@@ -588,7 +633,17 @@ class WaveBar(ctx: Context, private val s: Mg, private val bars: IntArray) : Vie
         set(v) { field = v.coerceIn(0f, 1f); invalidate() }
     var onSeek: ((Float) -> Unit)? = null
     var onScrub: ((Boolean) -> Unit)? = null
+    var onScrubMove: ((Float) -> Unit)? = null
     private var dragging = false
+    private var playBase = 0f
+    private var playAt = 0L
+    private var playRate = 0f
+    fun setPlayback(f: Float, playing: Boolean, speed: Float, durSec: Int) {
+        playBase = f; playAt = android.os.SystemClock.uptimeMillis()
+        playRate = if (playing && durSec > 0) speed / durSec else 0f
+        if (!dragging) progress = f
+        if (playRate > 0f) postInvalidateOnAnimation()
+    }
 
     override fun onDraw(c: Canvas) {
         val n = bars.size
@@ -598,12 +653,27 @@ class WaveBar(ctx: Context, private val s: Mg, private val bars: IntArray) : Vie
         p.strokeWidth = bw
         val mid = height / 2f
         val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        // v46: the played part fills smoothly up to the play head (the bar under it is split in two),
+        // instead of whole bars switching colour one by one.
+        val shown = if (playRate > 0f && !dragging) (playBase + playRate * (android.os.SystemClock.uptimeMillis() - playAt) / 1000f).coerceIn(0f, 1f) else progress
+        if (playRate > 0f && shown < 1f) postInvalidateOnAnimation()
+        drawBars(c, n, gap, bw, mid, rtl, alpha(0xFF202022.toInt(), 0.28f))
+        if (shown > 0f) {
+            val edge = width * shown
+            c.save()
+            if (rtl) c.clipRect(width - edge, 0f, width.toFloat(), height.toFloat())
+            else c.clipRect(0f, 0f, edge, height.toFloat())
+            drawBars(c, n, gap, bw, mid, rtl, 0xFF3E6FA3.toInt())
+            c.restore()
+        }
+    }
+
+    private fun drawBars(c: Canvas, n: Int, gap: Float, bw: Float, mid: Float, rtl: Boolean, color: Int) {
+        p.color = color
         for (i in 0 until n) {
-            val f = i.toFloat() / n
             val x0 = i * (bw + gap) + bw / 2f
             val x = if (rtl) width - x0 else x0
             val h = max(bw, height * (bars[i] / 31f))
-            p.color = if (f < progress) s.primary else alpha(s.onSurfaceVariant, 0.45f)
             c.drawLine(x, mid - h / 2f, x, mid + h / 2f, p)
         }
     }
@@ -621,8 +691,9 @@ class WaveBar(ctx: Context, private val s: Mg, private val bars: IntArray) : Vie
                 dragging = true
                 onScrub?.invoke(true)
                 progress = frac(e.x)
+                onScrubMove?.invoke(progress)
             }
-            MotionEvent.ACTION_MOVE -> if (dragging) progress = frac(e.x)
+            MotionEvent.ACTION_MOVE -> if (dragging) { progress = frac(e.x); onScrubMove?.invoke(progress) }
             MotionEvent.ACTION_UP -> {
                 if (dragging) f(frac(e.x))
                 dragging = false
@@ -641,13 +712,37 @@ class PlayRing(ctx: Context, private val s: Mg) : View(ctx) {
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val icon = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
-    private val play = SvgPath.parse(Icons20.PLAY)
+    private val play = SvgPath.parse(Icons35.HEADPHONES)
     private val pause = SvgPath.parse(Icons20.PAUSE)
     private val down = SvgPath.parse(Icons20.DOWNLOAD)
     private val m = android.graphics.Matrix()
     private val tmp = android.graphics.Path()
+    // v46: play ↔ pause ↔ download change with a short cross-scale instead of a hard swap.
     var state = 0
-        set(v) { field = v; invalidate() }
+        set(v) {
+            if (v == field) return
+            val old = iconFor(field)
+            field = v
+            if (old !== iconFor(v) && isAttachedToWindow) {
+                fromIcon = old
+                morphAnim?.cancel()
+                morphAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 200
+                    interpolator = android.view.animation.DecelerateInterpolator()
+                    addUpdateListener { morph = it.animatedValue as Float; invalidate() }
+                    start()
+                }
+            } else {
+                morph = 1f
+            }
+            invalidate()
+        }
+    private var fromIcon: android.graphics.Path? = null
+    private var morph = 1f
+    private var morphAnim: ValueAnimator? = null
+
+    private fun iconFor(st: Int): android.graphics.Path = when (st) { 1, 3 -> pause; 2 -> down; else -> play }
+
     var load = 0f
         set(v) { field = v; invalidate() }
     private var spin = 0f
@@ -664,25 +759,40 @@ class PlayRing(ctx: Context, private val s: Mg) : View(ctx) {
 
     override fun onDetachedFromWindow() {
         spinner.cancel()
+        morphAnim?.cancel()
+        morph = 1f
         super.onDetachedFromWindow()
+    }
+
+    private fun drawIcon(c: Canvas, path: android.graphics.Path, sc: Float, scale: Float, a: Float) {
+        m.reset()
+        m.setScale(sc, sc)
+        m.postTranslate(width / 2f - 12f * sc, height / 2f - 12f * sc)
+        m.postScale(scale, scale, width / 2f, height / 2f)
+        tmp.reset()
+        path.transform(m, tmp)
+        icon.color = android.graphics.Color.WHITE
+        icon.alpha = (a * 255).toInt().coerceIn(0, 255)
+        c.drawPath(tmp, icon)
+        icon.alpha = 255
     }
 
     override fun onDraw(c: Canvas) {
         val r = min(width, height) / 2f
-        bg.color = s.primary
+        bg.color = 0xFF202022.toInt()
         c.drawCircle(width / 2f, height / 2f, r, bg)
         // v35: while it comes down: ‖ (tap to pause); paused or not started: ↓ (it goes on from where it stopped).
-        val path = when (state) { 1, 3 -> pause; 2 -> down; else -> play }
+        val path = iconFor(state)
         val sc = r * 1.1f / 24f
-        m.reset()
-        m.setScale(sc, sc)
-        m.postTranslate(width / 2f - 12f * sc, height / 2f - 12f * sc)
-        tmp.reset()
-        path.transform(m, tmp)
-        icon.color = s.onPrimary
-        c.drawPath(tmp, icon)
+        val old = fromIcon
+        if (morph < 1f && old != null) {
+            drawIcon(c, old, sc, 1f - 0.5f * morph, 1f - morph)
+            drawIcon(c, path, sc, 0.5f + 0.5f * morph, morph)
+        } else {
+            drawIcon(c, path, sc, 1f, 1f)
+        }
         if (state == 3 || (state == 2 && load > 0f)) {
-            arc.color = s.onPrimary
+            arc.color = android.graphics.Color.WHITE
             arc.strokeWidth = r * 0.1f
             val rr = RectF(width / 2f - r * 0.82f, height / 2f - r * 0.82f, width / 2f + r * 0.82f, height / 2f + r * 0.82f)
             if (state == 3) c.drawArc(rr, -90f + spin, max(20f, 360f * load), false, arc)
@@ -714,8 +824,8 @@ class VoiceBubble(
     private val key = "v:" + ch.id + ":" + (m?.id ?: ("local" + post.id))
     private val ring = PlayRing(a, s)
     private val bars = WaveBar(a, s, Waves.unpack(m?.wave ?: VoiceLocal.wave(post)))
-    private val time = a.text("", Ty.labelMedium, s.onSurfaceVariant, 1).apply { textDirection = View.TEXT_DIRECTION_LTR }
-    private val speedChip = a.text("1x", Ty.labelSmall, s.primary, 1).apply {
+    private val time = a.text("", Ty.labelMedium, 0xFF5A5E66.toInt(), 1).apply { textDirection = View.TEXT_DIRECTION_LTR }
+    private val speedChip = a.text("1x", Ty.labelSmall, 0xFF202022.toInt(), 1).apply {
         gravity = Gravity.CENTER
         setPadding(a.dp(7), a.dp(1), a.dp(7), a.dp(1))
         textDirection = View.TEXT_DIRECTION_LTR
@@ -729,20 +839,31 @@ class VoiceBubble(
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setPadding(a.dp(10), a.dp(10), a.dp(12), a.dp(6))
+        background = rounded(android.graphics.Color.WHITE, a.dpf(18f))
         minimumWidth = a.dp(240)
         ring.isClickable = true
         ring.setOnClickListener { tap() }
         ring.setOnLongClickListener { onLong(); true }
+        // v46: the button gives under the finger, then springs back.
+        ring.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(OvershootInterpolator(2.5f)).start()
+            }
+            false
+        }
         addView(ring, lp(a.dp(44), a.dp(44)))
         val col = a.column()
         bars.onSeek = { f ->
             if (VoicePlayer.key == key) VoicePlayer.seek(key, f) else path()?.let { VoicePlayer.toggle(a, key, it, f) }
         }
-        bars.onScrub = { on -> scrubbing = on }
+        bars.onScrub = { on -> scrubbing = on; if (!on) sync() }
+        bars.onScrubMove = { f -> time.text = Waves.time((f * dur).toInt()) + " / " + Waves.time(dur) }
         col.addView(bars, lp(MATCH, a.dp(30)))
         val meta = a.row().apply { gravity = Gravity.CENTER_VERTICAL }
         meta.addView(time, lp(WRAP, WRAP))
-        speedChip.background = rounded(alpha(s.primary, 0.14f), a.dpf(9f))
+        speedChip.background = rounded(alpha(0xFF202022.toInt(), 0.08f), a.dpf(9f))
         speedChip.isClickable = true
         speedChip.setOnClickListener {
             val sp = VoicePlayer.cycleSpeed()
@@ -753,10 +874,15 @@ class VoiceBubble(
         }
         meta.addView(speedChip, lp(WRAP, WRAP).apply { marginStart = a.dp(8) })
         meta.addView(View(a), lp(0, 1, 1f))
-        if (footer != null) meta.addView(footer, lp(WRAP, WRAP))
+        if (footer != null) { tintFooter(footer); meta.addView(footer, lp(WRAP, WRAP)) }
         col.addView(meta, lp(MATCH, WRAP).apply { topMargin = a.dp(2) })
         addView(col, lp(0, WRAP, 1f).apply { marginStart = a.dp(10) })
         sync()
+    }
+
+    private fun tintFooter(v: View) {
+        if (v is TextView) v.setTextColor(alpha(0xFF202022.toInt(), 0.55f))
+        if (v is ViewGroup) for (i in 0 until v.childCount) tintFooter(v.getChildAt(i))
     }
 
     private fun speedLabel(sp: Float) = when (sp) { 1.5f -> "1.5x"; 2f -> "2x"; else -> "1x" }
@@ -801,12 +927,13 @@ class VoiceBubble(
             path() == null -> 2
             else -> 0
         }
+        ring.contentDescription = if (on) Tx46d.voicePause else Tx46d.voicePlay
         if (!scrubbing) {
             val len = VoicePlayer.length(key)
-            bars.progress = if (here && len > 0) VoicePlayer.position(key).toFloat() / len else 0f
+            bars.setPlayback(if (here && len > 0) VoicePlayer.position(key).toFloat() / len else 0f, on, VoicePlayer.speed, dur)
         }
         val pos = if (here) VoicePlayer.position(key) / 1000 else 0
-        time.text = if (here) Waves.time(pos) + " / " + Waves.time(dur) else Waves.time(dur) + (if (path() == null && m != null) " · " + FileStore.sizeText(m.size) else "")
+        if (!scrubbing) time.text = if (here) Waves.time(pos) + " / " + Waves.time(dur) else Waves.time(dur) + (if (path() == null && m != null) " · " + FileStore.sizeText(m.size) else "")
         speedChip.text = speedLabel(VoicePlayer.speed)
         speedChip.visibility = if (here) View.VISIBLE else View.GONE
     }
@@ -827,8 +954,120 @@ object VoiceLocal {
 
 object RoomMicGuard {
     fun busy(): Boolean = try {
-        RoomEngine.active && RoomEngine.micOn
+        RoomEngine.active
     } catch (e: Throwable) {
         false
+    }
+}
+
+object RecState48 {
+    @Volatile var voice = false
+    @Volatile var round = false
+    fun on(): Boolean = voice || round
+}
+
+
+object AudioTrim {
+    fun cut(f: File, endMs: Long): Boolean {
+        val out = File(f.parentFile, f.name + ".t.m4a")
+        var ex: android.media.MediaExtractor? = null
+        var mx: android.media.MediaMuxer? = null
+        return try {
+            ex = android.media.MediaExtractor()
+            ex.setDataSource(f.absolutePath)
+            var tr = -1
+            for (i in 0 until ex.trackCount) if (ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true) { tr = i; break }
+            if (tr < 0) return false
+            ex.selectTrack(tr)
+            mx = android.media.MediaMuxer(out.absolutePath, android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val dst = mx.addTrack(ex.getTrackFormat(tr))
+            mx.start()
+            val buf = java.nio.ByteBuffer.allocate(256 * 1024)
+            val info = android.media.MediaCodec.BufferInfo()
+            val endUs = endMs * 1000
+            while (true) {
+                val n = ex.readSampleData(buf, 0)
+                val t = ex.sampleTime
+                if (n < 0 || t < 0 || t > endUs) break
+                info.set(0, n, t, if (ex.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                mx.writeSampleData(dst, buf, info)
+                ex.advance()
+            }
+            mx.stop()
+            mx.release()
+            mx = null
+            ex.release()
+            ex = null
+            f.delete()
+            out.renameTo(f)
+        } catch (e: Throwable) {
+            Watch.caught(e, "v20_Voice.kt:trim")
+            try { mx?.release() } catch (x: Throwable) {}
+            try { ex?.release() } catch (x: Throwable) {}
+            out.delete()
+            false
+        }
+    }
+}
+
+
+/** The paused recording as bars (tall and short by the sound); drag anywhere to move the cut, what is after it dims. */
+class TrimWave(ctx: Context, private val hot: Int, private val dim: Int, private val levels: () -> List<Int>) : View(ctx) {
+    var progress = 1000
+        set(v) { field = v.coerceIn(0, 1000); invalidate() }
+    var onUser: ((Int) -> Unit)? = null
+    private val pa = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+    private var snap: List<Int> = emptyList()
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        snap = levels()
+    }
+
+    override fun setVisibility(v: Int) {
+        super.setVisibility(v)
+        if (v == VISIBLE) { snap = levels(); invalidate() }
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (w <= 0f) return
+        val gap = context.dpf(2f)
+        val bw = context.dpf(2.4f)
+        val n = max(8, (w / (bw + gap)).toInt())
+        val cut = progress / 1000f
+        pa.strokeWidth = bw
+        for (i in 0 until n) {
+            val lv = if (snap.isEmpty()) 4 else {
+                val a0 = i * snap.size / n
+                val b0 = max(a0 + 1, (i + 1) * snap.size / n)
+                var pk = 1
+                for (k in a0 until min(b0, snap.size)) pk = max(pk, snap[k])
+                pk
+            }
+            val bh = max(context.dpf(3f), h * (0.12f + 0.88f * lv / 31f))
+            val x = bw / 2 + i * (bw + gap)
+            pa.color = if ((i + 0.5f) / n <= cut) hot else dim
+            pa.alpha = if ((i + 0.5f) / n <= cut) 255 else 110
+            c.drawLine(x, (h - bh) / 2, x, (h + bh) / 2, pa)
+        }
+        pa.color = hot
+        pa.alpha = 255
+        pa.strokeWidth = context.dpf(2.5f)
+        val hx = (w * cut).coerceIn(2f, w - 2f)
+        c.drawLine(hx, 0f, hx, h, pa)
+        c.drawCircle(hx, h / 2, context.dpf(5f), pa)
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> parent?.requestDisallowInterceptTouchEvent(true)
+            android.view.MotionEvent.ACTION_MOVE, android.view.MotionEvent.ACTION_UP -> {}
+            else -> return true
+        }
+        progress = (e.x / max(1f, width.toFloat()) * 1000f).toInt()
+        onUser?.invoke(progress)
+        return true
     }
 }

@@ -46,7 +46,7 @@ class SvgTile(ctx: Context, s: Mg, path: String, label: String, filled: Boolean,
         contentDescription = label
         setOnClickListener { onClick() }
         addView(SvgIcon(ctx, path, fg), lp(ctx.dp(24), ctx.dp(24)))
-        addView(ctx.text(label, Ty.labelMedium, if (filled) s.onPrimary else if (danger) s.error else s.onSurface, 1).apply { gravity = Gravity.CENTER },
+        addView(ctx.text(label, Ty.labelMedium, if (filled) s.onPrimary else if (danger) s.error else s.onSurface, 2).apply { gravity = Gravity.CENTER },
             lp(WRAP, WRAP).apply { topMargin = ctx.dp(6) })
     }
 }
@@ -512,7 +512,7 @@ object ChSettings {
             r.addView(IconBox.svg(a, s, icon, tint, 36, 20))
             val t = a.column()
             t.addView(a.text(title, Ty.bodyLarge, if (danger) s.error else s.onSurface, 1))
-            if (sub.isNotEmpty()) t.addView(a.text(sub, Ty.bodySmall, s.onSurfaceVariant, 2))
+            if (sub.isNotEmpty()) t.addView(a.text(sub, Ty.bodySmall, s.onSurfaceVariant, 2).apply { tag = "sub" })
             r.addView(t, lp(0, WRAP, 1f).apply { marginStart = a.dp(14); marginEnd = a.dp(8) })
             if (!danger) r.addView(a.icon(R.drawable.ic_chevron_right, s.onSurfaceVariant, 18).apply { if (a.rtl3) scaleX = -1f })
             return r
@@ -541,6 +541,42 @@ object ChSettings {
             if (owner) row(Icons35.TIMER, Tx35.autodelTitle, AutoDel.label(ex.optLong("autodel", 0L)), s.tertiary) { AutoDelSheet(a, ch, redraw).show() } else null,
         ), lp(MATCH, WRAP))
         if (owner) {
+            if (ch.isPublic) {
+            col.addView(a.sectionHeader(Tx48.protTitle, s), lp(MATCH, WRAP))
+            col.addView(cardOf(
+                run {
+                    var pr: View? = null
+                    pr = row(Icons35.SHIELD, Tx48.protTitle, if (ch.prot) Tx48.protOn else Tx48.protOff, s.tertiary) {
+                        val want = !ch.prot
+                        val subV = pr?.findViewWithTag<View>("sub") as? TextView
+                        ch.prot = want
+                        subV?.text = if (want) Tx48.protOn else Tx48.protOff
+                        a.note(if (want) Tx48.protOnNote else Tx48.protOffNote)
+                        try {
+                            Api.call(a, "POST", "/v1/channels/settings", org.json.JSONObject().put("id", ch.id).put("prot", want)) { r ->
+                                try {
+                                    if (r.ok) {
+                                        ch.version++
+                                        Demo.save(a.applicationContext)
+                                    } else {
+                                        ch.prot = !want
+                                        if (!a.isFinishing && !a.isDestroyed) {
+                                            subV?.text = if (!want) Tx48.protOn else Tx48.protOff
+                                            a.errorNote(Cloud.message(r.error ?: "network"))
+                                        }
+                                    }
+                                } catch (e: Throwable) { Watch.caught(e, "v35_Profile.kt:prot") }
+                            }
+                        } catch (e: Throwable) { Watch.caught(e, "v35_Profile.kt:prot") }
+                    }
+                    pr
+                },
+            ), lp(MATCH, WRAP))
+            col.addView(a.text(Tx48.protNote, Ty.bodySmall, s.onSurfaceVariant), lp(MATCH, WRAP).apply { setMargins(a.dp(16), a.dp(8), a.dp(16), 0) })
+            }
+            // v46: auto-disappear protection (owner only).
+            col.addView(a.sectionHeader(Tx46.vanishSection, s), lp(MATCH, WRAP))
+            col.addView(cardOf(Vanish46.row(a, s, ch, redraw)), lp(MATCH, WRAP))
             col.addView(View(a), lp(MATCH, a.dp(16)))
             col.addView(cardOf(
                 row(Icons35.DELETE, Tx6.deleteForever, "", s.error, danger = true) {

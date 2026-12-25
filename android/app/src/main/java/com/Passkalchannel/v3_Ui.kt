@@ -78,6 +78,7 @@ object Tx3 {
     val open: String get() = t("open", "Open")
     val cantOpenLink: String get() = t("cantOpenLink", "Could not open the link")
     val files: String get() = t("files", "Files")
+    val unreadPosts: String get() = t("unreadPosts", "Unread posts")
     val browse: String get() = t("browse", "Browse")
     val noFiles: String get() = t("noFiles", "No files here yet")
     val recentFiles: String get() = t("recentFiles", "Recent files")
@@ -106,7 +107,20 @@ object Limits {
     // v35: posts and captions up to 4000 letters, comments 1600, the editors' own caption box 300.
     const val MESSAGE = 4000
     const val CAPTION = 4000
-    const val EDITOR_CAPTION = 300
+    const val EDITOR_CAPTION = 600
+    const val MEDIA_CAPTION = 600
+
+    private const val BAD_GLYPHS = "꧁꧂♕♡✓π€"
+
+    /** Photo, video and file captions: 600 letters at most, decorative glyphs that break the text layout are dropped. */
+    fun captionFilters(): Array<android.text.InputFilter> = arrayOf(
+        android.text.InputFilter { src, st, en, _, _, _ ->
+            var bad = false
+            for (i in st until en) if (BAD_GLYPHS.indexOf(src[i]) >= 0) { bad = true; break }
+            if (!bad) null else buildString { for (i in st until en) if (BAD_GLYPHS.indexOf(src[i]) < 0) append(src[i]) }
+        },
+        android.text.InputFilter.LengthFilter(MEDIA_CAPTION)
+    )
     const val COMMENT = 1600
     const val CHANNEL_NAME = 15
     const val CHANNEL_USERNAME = 15
@@ -255,7 +269,7 @@ open class V3Activity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         // The room's video keeps playing (hidden) on every other screen; the channel screen decides for itself.
-        if (!isFinishing && this !is V3ChannelActivity) YtHost.onScreen(this, false)
+        if (!isFinishing && this !is V3ChannelActivity) { YtHost.onScreen(this, false); YtRoom.nudge() }
     }
 
     @Deprecated("Deprecated in Java")
@@ -366,6 +380,10 @@ object LinkGuard {
             if (act is V3Activity) HashtagSheet(act, url.substring(1)).show()
             return
         }
+        if (url.startsWith("@")) {
+            if (act is V3Activity) InternalLink.open(act, PublicLink.HOST + "/" + url.substring(1))
+            return
+        }
         if (act is V3Activity && InternalLink.matches(url)) return InternalLink.open(act, url)
         if (act is V3Activity) PostLinks.code(url)?.let { return PostLinks.open(act, it) }
         val full = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
@@ -378,8 +396,8 @@ object LinkGuard {
 
 /** Paragraph spans like RichText.paragraph, but links go through [onLink] (LinkGuard). */
 object RichText3 {
-    private val tokens = Regex("`[^`\\n]+`|https?://[^\\s]+|www\\.[^\\s]+|t\\.me/[^\\s]+|passkal(?:\\.com)?/\\+?[A-Za-z0-9_]+|#[\\p{L}0-9_]+")
-    private val linksOnly = Regex("https?://[^\\s]+|www\\.[^\\s]+|t\\.me/[^\\s]+|passkal(?:\\.com)?/\\+?[A-Za-z0-9_]+|#[\\p{L}\\p{N}_]{2,32}")
+    private val tokens = Regex("`[^`\\n]+`|https?://[^\\s]+|www\\.[^\\s]+|t\\.me/[^\\s]+|passkal(?:\\.com)?/\\+?[A-Za-z0-9_]+|#[\\p{L}0-9_]+|(?<![\\w.@])@[A-Za-z][A-Za-z0-9_]{2,31}")
+    private val linksOnly = Regex("https?://[^\\s]+|www\\.[^\\s]+|t\\.me/[^\\s]+|passkal(?:\\.com)?/\\+?[A-Za-z0-9_]+|#[\\p{L}\\p{N}_]{2,32}|(?<![\\w.@])@[A-Za-z][A-Za-z0-9_]{2,31}")
 
     /**
      * Formatted messages: the text stays exactly as written (positions must not move), only the web
@@ -418,7 +436,7 @@ object RichText3 {
                 sb.setSpan(BackgroundColorSpan(alpha(s.onSurface, 0.08f)), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 sb.setSpan(ForegroundColorSpan(s.tertiary), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             } else {
-                val isLink = t.startsWith("http") || t.startsWith("www") || t.startsWith("t.me") || t.startsWith("passkal") || (t.startsWith("#") && t.length in 3..33)
+                val isLink = t.startsWith("http") || t.startsWith("www") || t.startsWith("t.me") || t.startsWith("passkal") || (t.startsWith("#") && t.length in 3..33) || (t.startsWith("@") && t.length in 4..33)
                 val clean = if (isLink) t.trimEnd('.', ',', ')', '!', '?', '؟', '،') else t
                 sb.append(clean)
                 val end = sb.length
@@ -673,8 +691,13 @@ class SubscribersLine(ctx: Context, t: MgType, color: Int) : LinearLayout(ctx) {
     }
 }
 
+/** The fill of a channel message bubble, shared so your own comments match it exactly. */
+object MessageBubble {
+    fun fill(s: Mg): Int = if (s.dark) 0xFF2E2F33.toInt() else 0xFFE8E9EC.toInt()
+}
+
 /**
- * Message bubble: 18dp rounded corners, 6dp where it joins the next message, and a soft curved
+ * Message bubble: 17dp rounded corners, 6dp where it joins the next message, and a soft curved
  * tail at the bottom start of the last message in a group (mirrored for Arabic).
  */
 class BubbleDrawable(

@@ -30,6 +30,7 @@ class V3ChannelInfoActivity : V3Activity() {
     private var shownVersion = 0
     private lateinit var tiles: LinearLayout
     private lateinit var subLine: SubscribersLine
+    private lateinit var overSub: SubscribersLine
     private lateinit var dangerBox: FrameLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,7 +49,7 @@ class V3ChannelInfoActivity : V3Activity() {
             return
         }
         shownVersion = ch.version
-        Secure6.set(this, !ch.isPublic)
+        Secure6.set(this, ch.protect)
         setScreen(build())
     }
 
@@ -59,7 +60,7 @@ class V3ChannelInfoActivity : V3Activity() {
             finish()
             return
         }
-        Secure6.set(this, !ch.isPublic)
+        Secure6.set(this, ch.protect)
         if (ch.version != shownVersion) {
             shownVersion = ch.version
             setScreen(build())
@@ -98,7 +99,7 @@ class V3ChannelInfoActivity : V3Activity() {
         lateinit var avatar: PullHeader
         avatar = PullHeader(this, ch.title, ch.photoPath, 112, onTap = { if (ch.photoPath != null) Pics.viewer(this, avatar) }) { anchor ->
             val items = ArrayList<SheetAction>()
-            if (!ch.owned && !ch.official) items.add(SheetAction(Tx6.report, R.drawable.ic_flag) { ReportSheet(this, ch).show() })
+            if (!ch.owned && !ch.official) items.add(SheetAction(Tx6.report, R.drawable.ic_flag) { if (!ch.isPublic && ch.cloud && !ch.official) PrivateReportSheet(this, ch).show() else ReportSheet(this, ch).show() })
             items.add(SheetAction(Txt.saveToGallery, R.drawable.ic_download) {
                 val p = avatar.currentPath ?: return@SheetAction
                 if (!ch.isPublic && !ch.owned) return@SheetAction errorNote(Tx6.videoSavePrivate)
@@ -120,8 +121,8 @@ class V3ChannelInfoActivity : V3Activity() {
             }
         }
         col.addView(avatar, lp(MATCH, WRAP).apply { marginStart = -dp(16); marginEnd = -dp(16) })
-        val nameRow = row().apply { gravity = Gravity.CENTER }
-        nameRow.addView(text(ch.title, Ty.headlineSmallEmph, s.onSurface).apply { gravity = Gravity.CENTER })
+        val nameRow = NameRow(this).apply { gravity = Gravity.CENTER }
+        nameRow.addView(text(ch.title, Ty.headlineSmallEmph, s.onSurface, 4).apply { gravity = Gravity.CENTER; ellipsize = null })
         if (ch.official) {
             val badge = OfficialBadge(this)
             nameRow.addView(badge, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(6) })
@@ -133,9 +134,29 @@ class V3ChannelInfoActivity : V3Activity() {
         }
         // v35: the channel's own moving emoji (the owner chooses it here or in the chat).
         EmojiStatus.into(this, ch, EmojiStatus.host(this, nameRow), 26)
-        col.addView(nameRow, lp(WRAP, WRAP).apply { topMargin = dp(16) })
+        col.addView(nameRow, lp(MATCH, WRAP).apply { topMargin = dp(16) })
+        // v57: pulled open, the name sits on the picture in white (with a white badge), like Telegram.
+        val over = column().apply { alpha = 0f; visibility = View.GONE }
+        val overRow = NameRow(this)
+        overRow.addView(text(ch.title, Ty.headlineSmallEmph, Color.WHITE, 3).apply { ellipsize = null })
+        if (ch.official || ch.verified) {
+            val wb = OfficialBadge(this)
+            wb.tint(Color.WHITE, Color.BLACK)
+            overRow.addView(wb, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(6) })
+        }
+        over.addView(overRow)
+        overSub = SubscribersLine(this, Ty.bodyMedium, 0xE6FFFFFF.toInt())
+        if (!ch.official) over.addView(overSub, lp(WRAP, WRAP).apply { topMargin = dp(2) })
+        avatar.addView(over, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(20), 0, dp(20), dp(18)) })
+        avatar.onProgress = { p ->
+            val t = ((p - 0.15f) / 0.6f).coerceIn(0f, 1f)
+            over.visibility = if (t > 0f) View.VISIBLE else View.GONE
+            over.alpha = t
+            over.translationY = (1f - t) * dpf(20f)
+            nameRow.alpha = 1f - t
+            nameRow.translationY = -t * dpf(12f)
+        }
         // Verified: "Verified by Passkal" with (!) — what it means (and doesn't).
-        if (ch.verified && !ch.official) col.addView(VerifyInfo.line(this, s), lp(WRAP, WRAP).apply { topMargin = dp(4) })
         subLine = SubscribersLine(this, Ty.bodyMedium, s.onSurfaceVariant)
         if (ch.official) {
             // The Passkal channel: its name, picture and description only (no subscriber or admin numbers).
@@ -166,7 +187,7 @@ class V3ChannelInfoActivity : V3Activity() {
         tiles = row()
         col.addView(tiles, lp(MATCH, WRAP).apply { topMargin = dp(20); bottomMargin = dp(8) })
         // v35: boosts (what they are, how many; no names or pictures).
-        BoostCard.make(this, s, ch)?.let { col.addView(it, lp(MATCH, WRAP).apply { topMargin = dp(8); bottomMargin = dp(8) }) }
+        BoostCard.make(this, s, ch)?.let { col.addView(it, lp(WRAP, WRAP).apply { topMargin = dp(4); bottomMargin = dp(8) }) }
 
         val info = card(s)
         val rows = ArrayList<View>()
@@ -181,7 +202,9 @@ class V3ChannelInfoActivity : V3Activity() {
         }
         if (!ch.official) rows.add(infoRow(s, if (ch.isPublic) Txt.publicChannel else Txt.privateChannel, Txt.channelType,
             if (ch.isPublic) R.drawable.ic_public else R.drawable.ic_lock, s.secondary, trailing = null))
-        if (ch.about.isNotBlank()) rows.add(infoRow(s, ch.about, Txt.bio, R.drawable.ic_notes, s.tertiary) { copyNote(ch.about) })
+        if (!ch.official && !ch.isPublic && ch.owned) rows.add(infoRow(s, Tx61.idleSettings, Tx61.idleSettingsLabel, R.drawable.ic_lock, s.tertiary, trailing = null))
+        if (!ch.official && !ch.isPublic && ch.idleLeft > 0) rows.add(infoRow(s, String.format(java.util.Locale.US, Tx61.idleNear, ch.idleLeft), Tx61.idleSettingsLabel, R.drawable.ic_lock, s.error, trailing = null))
+        if (ch.about.isNotBlank()) rows.add(infoRow(s, ch.about, Txt.bio, R.drawable.ic_notes, s.tertiary, links = true) { copyNote(ch.about) })
         rows.forEachIndexed { i, v ->
             if (i > 0) info.addView(cardDivider(s))
             info.addView(v)
@@ -231,6 +254,9 @@ class V3ChannelInfoActivity : V3Activity() {
                 tools.addView(cardDivider(s))
                 tools.addView(infoRow(s, Tx6.bannedRow, Tx6.bannedRowSub, R.drawable.ic_block, s.error,
                     trailing = R.drawable.ic_chevron_right) { MembersSheet(this, ch, 1) { refresh(true) }.show() })
+                tools.addView(cardDivider(s))
+                tools.addView(infoRow(s, Tx48.restrictedRow, Tx48.restrictedRowSub, R.drawable.ic_block, s.onSurfaceVariant,
+                    trailing = R.drawable.ic_chevron_right) { MembersSheet(this, ch, 2) { refresh(true) }.show() })
             }
             col.addView(tools, lp(MATCH, WRAP))
         }
@@ -246,6 +272,9 @@ class V3ChannelInfoActivity : V3Activity() {
             people.addView(cardDivider(s))
             people.addView(infoRow(s, Tx6.bannedRow, Tx6.bannedRowSub, R.drawable.ic_block, s.error,
                 trailing = R.drawable.ic_chevron_right) { MembersSheet(this, ch, 1) { refresh(true) }.show() })
+            people.addView(cardDivider(s))
+            people.addView(infoRow(s, Tx48.restrictedRow, Tx48.restrictedRowSub, R.drawable.ic_block, s.onSurfaceVariant,
+                trailing = R.drawable.ic_chevron_right) { MembersSheet(this, ch, 2) { refresh(true) }.show() })
             col.addView(people, lp(MATCH, WRAP))
         }
 
@@ -286,7 +315,8 @@ class V3ChannelInfoActivity : V3Activity() {
 
     /** The channel's link (tap = copy) with a QR button that spins in. */
     private fun linkRow(link: String, label: String): View {
-        val row = infoRow(s, link, label, R.drawable.ic_link, s.primary, trailing = null) { copyNote(link, Tx3.linkCopied) }
+        // v45: shown without "https://" (shorter, easier to read); the copy is still the whole link.
+        val row = infoRow(s, link.removePrefix("https://"), label, R.drawable.ic_link, s.primary, trailing = null) { copyNote(link, Tx3.linkCopied) }
         if (!ch.cloud || !Backend.REMOTE) return row
         val qr = FrameLayout(this).apply {
             background = rippleRound(s.onSurface, dpf(20f), alpha(s.primary, 0.12f))
@@ -306,7 +336,7 @@ class V3ChannelInfoActivity : V3Activity() {
 
     /** Tiles (Open · Join or Mute · Pin), the rolling subscriber count and the red card. */
     private fun refresh(animate: Boolean) {
-        if (!ch.official) subLine.set(ChannelPrefs.subscribers(this, ch), animate)
+        if (!ch.official) { subLine.set(ChannelPrefs.subscribers(this, ch), animate); overSub.set(ChannelPrefs.subscribers(this, ch), false) }
         tiles.removeAllViews()
         val joined = ChannelPrefs.joined(this, ch)
         val list = ArrayList<View>()
@@ -333,6 +363,7 @@ class V3ChannelInfoActivity : V3Activity() {
             LockGate.expectExternal()
             startActivity(Intent.createChooser(send, Tx35.shareChannel))
         })
+        if (ch.verified && !ch.official) list.add(SvgTile(this, s, VerifyInfo.INFO, Tx61.verifiedTile, false) { VerifyInfo.sheet(this) })
         list.forEachIndexed { i, v ->
             tiles.addView(v, lp(0, WRAP, 1f).apply { if (i > 0) marginStart = dp(8) })
             if (animate) {
@@ -367,9 +398,12 @@ class V3ChannelEditActivity : V3Activity() {
     private var photoPath: String? = null
     private var photoChanged = false
     private var isPublic = true
+    private var typeChosen = false
     private var inviteLink = ""
     private var step = 0
     private var saved = false
+    /** v47: a new channel's categories (1 to 3), chosen on their own screen before it's made. */
+    private var pickedInterests: List<String> = emptyList()
 
     private lateinit var avatar: AvatarView
     private lateinit var photoButton: TextView
@@ -768,6 +802,11 @@ class V3ChannelEditActivity : V3Activity() {
                 open(V31AdminsActivity::class.java, ch.id)
             })
             col.addView(adm, lp(MATCH, WRAP))
+            val act = card(s)
+            act.addView(infoRow(s, Tx48.actTitle, Tx48.actSub, R.drawable.ic_clock, s.primary, trailing = R.drawable.ic_chevron_right) {
+                open(V48ActionsActivity::class.java, ch.id)
+            })
+            col.addView(act, lp(MATCH, WRAP))
         }
         // v35: appearance, room background, welcome message, messages, auto-delete, and Delete channel (only here).
         editing?.takeIf { it.can("info") }?.let { ch -> ChSettings.addTo(this, s, col, ch) { if (!isFinishing) recreate() } }
@@ -784,15 +823,29 @@ class V3ChannelEditActivity : V3Activity() {
         val name = editing?.takeIf { it.isPublic && it.username.isNotEmpty() }?.username
         if (!pub && name != null) {
             Confirm35.show(this, s, Tx35.makePrivateTitle, String.format(java.util.Locale.US, Tx35.makePrivateBody, "@$name"), Tx35.makePrivateYes, Txt.cancel) {
+                typeChosen = true
                 isPublic = false
                 refreshType(true)
                 validate()
             }
             return
         }
+        if (!pub && editing == null) {
+            Confirm35.show(this, s, Tx61.createWarnTitle, Tx61.createWarn, Tx61.createWarnYes, Txt.cancel, danger = false) {
+                typeChosen = true
+                isPublic = false
+                refreshType(true)
+                validate()
+            }
+            return
+        }
+        typeChosen = true
         isPublic = pub
         refreshType(true)
         validate()
+        // Only a channel already chosen public may send its picture up early (a sealed one's never leaves).
+        val p = photoPath
+        if (pub && editing == null && p != null && Backend.REMOTE) preUpload(p)
     }
 
     private fun refreshType(animate: Boolean) {
@@ -907,7 +960,7 @@ class V3ChannelEditActivity : V3Activity() {
      */
     private fun setPhoto(path: String?) {
         val ch = editing
-        if (ch != null && ch.cloud && Backend.REMOTE) {
+        if (ch != null && ch.cloud && Backend.REMOTE && !ch.e2ee) {
             val after = { ok: Boolean ->
                 if (ok && !isFinishing) {
                     photoPath = ch.photoPath
@@ -934,7 +987,7 @@ class V3ChannelEditActivity : V3Activity() {
         photoPath = path
         photoChanged = true
         // v35: a new channel's picture starts going up now, so ✓ has nothing left to wait for.
-        if (path != null && Backend.REMOTE && editing == null) preUpload(path)
+        if (path != null && Backend.REMOTE && editing == null && typeChosen && isPublic) preUpload(path)
         avatar.setPhoto(path)
         avatar.scaleX = 0.9f
         avatar.scaleY = 0.9f
@@ -950,6 +1003,8 @@ class V3ChannelEditActivity : V3Activity() {
 
     /* ---------- save ---------- */
 
+    private var catOpen = false
+
     private fun saveChannel() {
         if (!validate()) return
         val title = nameField.value.trim()
@@ -961,6 +1016,20 @@ class V3ChannelEditActivity : V3Activity() {
             return
         }
         if (saving) return
+        // v47: a new channel first gets its categories (1 to 3) on a screen of their own; it can't be skipped,
+        // and they're saved on the server together with the channel. Back there returns here (nothing is made).
+        if (Backend.REMOTE && ch == null && pickedInterests.isEmpty()) {
+            if (catOpen) return
+            catOpen = true
+            hideKeyboard()
+            InterestScreen(this, emptyList(), onBack = { scr -> catOpen = false; scr.close() }) { scr, list ->
+                pickedInterests = list
+                catOpen = false
+                scr.close()
+                saveChannel()
+            }.show()
+            return
+        }
         if (Backend.REMOTE) {
             // The server decides first (name free? 10 channels?); only then it's saved here.
             val draft = Channel(
@@ -968,26 +1037,86 @@ class V3ChannelEditActivity : V3Activity() {
                 subscribers = ch?.subscribers ?: 1, posts = mutableListOf(), isPublic = isPublic, inviteLink = inviteLink, owned = true,
             ).also {
                 it.cloud = ch?.cloud == true
+                it.e2ee = ch?.e2ee == true || (ch == null && !isPublic && E2ee.available)
                 it.photoKey = ch?.photoKey.orEmpty()
                 it.posts.addAll(ch?.posts.orEmpty())
+                if (ch == null && pickedInterests.isNotEmpty()) {
+                    it.interests = pickedInterests
+                    it.interest = pickedInterests.first()
+                }
             }
-            saving = true
+            val bg = true
+            val app = applicationContext
+            val old = if (ch != null) arrayOf<Any?>(ch.title, ch.about, ch.username, ch.isPublic, ch.inviteLink, ch.photoPath, ch.photoKey) else null
+            if (!bg) {
+                saving = true
+                fabBusy(true)
+            }
             hideKeyboard()
-            fabBusy(true)
             val after: (String?) -> Unit = { err ->
+                if (bg && ch == null) {
+                    // v62: a new channel shows at once; the server follows in the background (on a refusal it is taken back).
+                    if (err != null) {
+                        Demo.channels.removeAll { it.id == draft.id }
+                        Demo.save(app)
+                        android.widget.Toast.makeText(app, Cloud.message(err), android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        Demo.find(draft.id)?.let {
+                            it.photoKey = draft.photoKey
+                            it.cloud = true
+                            it.e2ee = draft.e2ee
+                            it.interest = draft.interest
+                            it.interests = draft.interests
+                            it.version++
+                            Demo.save(app)
+                        }
+                    }
+                } else if (bg && ch != null && old != null) {
+                    // v57: an edit shows at once; the server follows in the background (on a refusal it goes back).
+                    if (err != null) {
+                        ch.title = old[0] as String; ch.about = old[1] as String; ch.username = old[2] as String
+                        ch.isPublic = old[3] as Boolean; ch.inviteLink = old[4] as String
+                        ch.photoPath = old[5] as String?; ch.photoKey = old[6] as String
+                        ch.version++
+                        Demo.save(app)
+                        android.widget.Toast.makeText(app, Cloud.message(err), android.widget.Toast.LENGTH_LONG).show()
+                    } else {
+                        ch.photoKey = draft.photoKey
+                        ch.cloud = true
+                        ch.version++
+                        Demo.save(app)
+                    }
+                } else {
                 saving = false
                 fabBusy(false)
                 if (err != null) {
+                    // v47: the categories are asked again only if the server didn't like them.
+                    if (err == "bad_interest") pickedInterests = emptyList()
                     errorNote(Cloud.message(err))
                 } else {
                     saveHere(ch, draft.id, title, username, about)
-                    (ch ?: Demo.find(draft.id))?.let { it.photoKey = draft.photoKey; it.cloud = true; Demo.save(this) }
+                    (ch ?: Demo.find(draft.id))?.let {
+                        it.photoKey = draft.photoKey
+                        it.cloud = true
+                        // v47: as the server saved them (an older server keeps none: the channel then asks).
+                        if (ch == null) {
+                            it.interest = draft.interest
+                            it.interests = draft.interests
+                        }
+                        Demo.save(this)
+                    }
+                }
                 }
             }
-            val go = { if (ch == null) Cloud.create(this, draft, after) else Cloud.update(this, draft, after) }
+            val go = { if (ch == null) Cloud.create(app, draft, after) else Cloud.update(app, draft, after) }
+            if (bg) saveHere(ch, draft.id, title, username, about)
             // A new channel picture goes up first (R2); removed = "".
             val p = photoPath
             when {
+                draft.e2ee -> {
+                    draft.photoKey = ""
+                    go()
+                }
                 p == null -> {
                     draft.photoKey = ""
                     go()
@@ -1002,9 +1131,9 @@ class V3ChannelEditActivity : V3Activity() {
                     }
                     val up = picUp?.takeIf { it.path == p }
                     when {
-                        up == null -> Cloud.uploadPicture(this, p, use)
+                        up == null -> Cloud.uploadPicture(app, p, use)
                         up.done && up.id != null -> use(up.id, null)
-                        up.done -> Cloud.uploadPicture(this, p, use)
+                        up.done -> Cloud.uploadPicture(app, p, use)
                         else -> up.waiters.add(use)
                     }
                 }
@@ -1054,8 +1183,8 @@ class V3ChannelEditActivity : V3Activity() {
                 inviteLink = inviteLink, owned = true,
             ).also { it.cloud = Backend.REMOTE }
             Demo.add(this, created)
-            // v35: "What is your channel about?" comes once, as the new channel opens (then never again).
-            if (created.cloud) Interests.askFor = created.id
+            // v47: its categories were chosen before it was made (see saveChannel); a channel of yours without
+            // any (an older server) is asked when it opens (V3ChannelActivity).
             open(V3ChannelActivity::class.java, created.id)
         } else {
             if (Backend.REMOTE) ch.cloud = true

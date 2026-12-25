@@ -34,37 +34,38 @@ object NameColors {
     fun of(uid: String): Int = list[(uid.hashCode() and 0x7fffffff) % list.size]
 }
 
-/** "12 comments" at the bottom of a post, with the last three faces. */
+/**
+ * "12 comments" at the bottom of a post, with the last three faces. v46: drawn as Telegram draws it under a
+ * channel post: a thin line inset from the bubble's sides, the faces overlapping (24 dp, ringed with the
+ * bubble colour), the count in the accent colour and an arrow at the end; the press stays inside the bubble.
+ */
 @SuppressLint("ViewConstructor")
 class CommentsRow(private val act: V3Activity, s: Mg, ch: Channel, post: Post) : LinearLayout(act) {
     init {
         orientation = VERTICAL
-        addView(View(act).apply { setBackgroundColor(alpha(s.onSurface, 0.10f)) }, LayoutParams(MATCH, 1))
+        addView(View(act).apply { setBackgroundColor(alpha(s.onSurface, 0.10f)) }, LayoutParams(MATCH, 1).apply {
+            marginStart = act.dp(12)
+            marginEnd = act.dp(12)
+        })
+        val label = if (post.cmt <= 0) Tx6.cmtWrite else Tx46u.count(post.cmt)
         val row = act.row().apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(act.dp(12), act.dp(8), act.dp(8), act.dp(8))
-            background = rippleRound(s.onSurface, 0f)
+            minimumHeight = act.dp(44)
+            setPaddingRelative(act.dp(12), act.dp(6), act.dp(10), act.dp(6))
+            background = Discuss46.bottomRipple(act, s)
             isClickable = true
+            contentDescription = label
             setOnClickListener {
                 act.startActivity(android.content.Intent(act, V30CommentsActivity::class.java).putExtra("id", ch.id).putExtra("post", post.id))
             }
         }
-        if (post.faces.isNotEmpty()) {
-            val faces = FrameLayout(act)
-            post.faces.forEachIndexed { i, k ->
-                val f = AvatarView(act, "?", 24)
-                f.background = oval(s.surfaceContainerHigh)
-                f.setPadding(act.dp(1), act.dp(1), act.dp(1), act.dp(1))
-                if (k.isNotEmpty()) RoomPics.into(act, k, f)
-                faces.addView(f, FrameLayout.LayoutParams(act.dp(26), act.dp(26)).apply { marginStart = act.dp(16) * i })
-            }
-            row.addView(faces, LayoutParams(act.dp(26 + 16 * (post.faces.size - 1)), act.dp(26)).apply { marginEnd = act.dp(8) })
+        if (post.cmt > 0 && post.faces.isNotEmpty()) {
+            row.addView(Discuss46.faces(act, s, post.faces), LayoutParams(Discuss46.facesWidth(act, post.faces.size), act.dp(27)).apply { marginEnd = act.dp(10) })
         } else {
-            row.addView(SvgIcon(act, Icons20.CHAT, s.accent), LayoutParams(act.dp(20), act.dp(20)).apply { marginEnd = act.dp(8) })
+            row.addView(SvgIcon(act, Icons20.CHAT, s.accent), LayoutParams(act.dp(22), act.dp(22)).apply { marginEnd = act.dp(12) })
         }
-        val label = if (post.cmt <= 0) Tx6.cmtWrite else String.format(Locale.US, Tx6.cmtCount, post.cmt)
-        row.addView(act.text(label, Ty.labelLarge, s.accent, 1), LayoutParams(0, WRAP, 1f))
-        row.addView(act.icon(R.drawable.ic_chevron_right, s.accent, 20))
+        row.addView(act.text(label, Ty.labelLarge, s.accent, 1).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LayoutParams(0, WRAP, 1f))
+        row.addView(act.icon(R.drawable.ic_chevron_right, alpha(s.accent, 0.85f), 20).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO })
         addView(row, LayoutParams(MATCH, WRAP))
     }
 }
@@ -89,8 +90,17 @@ class Cmt(o: JSONObject) {
     /** v35: the author's emoji status (channel owners), a moving Passkal emoji after the name. */
     val es: String = o.optString("es").takeIf { PkStore.isId(it) }.orEmpty()
 
+    val voiceId: String = o.optJSONObject("voice")?.optString("id").orEmpty()
+    val voiceDur: Int = o.optJSONObject("voice")?.optInt("dur") ?: 0
+    val voiceSize: Long = o.optJSONObject("voice")?.optLong("size") ?: 0L
+    val voiceWave: String = o.optJSONObject("voice")?.optString("w").orEmpty()
+    var voicePath: String? = null
+
     /** Shown at once, before the server answered (a clock instead of the time). */
     var pending = false
+    /** v48: the server refused it: it stays, with a red mark; a tap removes it. */
+    var failed = false
+    var drop: (() -> Unit)? = null
 }
 
 /**
@@ -103,11 +113,66 @@ object CommentsCache {
 
     private fun key(ch: Long, post: Int) = "$ch:$post"
 
-    fun get(ch: Long, post: Int): JSONObject? = map[key(ch, post)]
+    private val gone = HashMap<String, HashSet<String>>()
+
+    fun get(ch: Long, post: Int): JSONObject? = map[key(ch, post)]?.let { strip(key(ch, post), it) }
+
+    /** Comments you deleted stay out of every list shown until the server's own list no longer has them. */
+    fun forget(ch: Long, post: Int, ids: Collection<String>) {
+        val k = key(ch, post)
+        gone.getOrPut(k) { HashSet() }.addAll(ids)
+        map[k]?.let { map[k] = strip(k, it) }
+    }
+
+    fun clearChannel(ch: Long) {
+        map.keys.filter { it.startsWith("$ch:") }.forEach { k ->
+            val post = k.substringAfter(':').toIntOrNull() ?: return@forEach
+            forgetAll(ch, post)
+        }
+    }
+
+    fun forgetAll(ch: Long, post: Int) {
+        val k = key(ch, post)
+        val ids = map[k]?.optJSONArray("items")?.let { a -> (0 until a.length()).map { a.optJSONObject(it)?.optString("id").orEmpty() } }.orEmpty()
+        forget(ch, post, ids)
+    }
+
+    fun strip(k: String, d: JSONObject): JSONObject {
+        val g = gone[k] ?: return d
+        val a = d.optJSONArray("items") ?: return d
+        val keep = org.json.JSONArray()
+        val present = HashSet<String>()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            val id = o.optString("id")
+            present.add(id)
+            if (id !in g) keep.put(o)
+        }
+        g.retainAll(present)
+        if (g.isEmpty()) gone.remove(k)
+        return if (keep.length() == a.length()) d else JSONObject(d.toString()).put("items", keep)
+    }
+
+    fun add(ch: Long, post: Int, o: JSONObject, replaceId: String = "") {
+        val k = key(ch, post)
+        val d = map[k] ?: return
+        val a = d.optJSONArray("items") ?: org.json.JSONArray()
+        val out = org.json.JSONArray()
+        var have = false
+        for (i in 0 until a.length()) {
+            val x = a.optJSONObject(i) ?: continue
+            val id = x.optString("id")
+            if (replaceId.isNotEmpty() && id == replaceId) continue
+            if (id == o.optString("id")) have = true
+            out.put(x)
+        }
+        if (!have) out.put(o)
+        map[k] = JSONObject(d.toString()).put("items", out)
+    }
 
     fun put(ch: Long, post: Int, d: JSONObject) {
-        if (map.size > 300) map.clear()
-        map[key(ch, post)] = d
+        if (map.size > 900) map.clear()
+        map[key(ch, post)] = strip(key(ch, post), d)
     }
 
     /** In the background: the comments of this post, ready before you open them. */
@@ -130,6 +195,15 @@ class V30CommentsActivity : V3Activity() {
     private lateinit var list: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var sub: TextView
+    // v46: the look only (the header's count, the arrow down, the send button, the first-load chip).
+    private lateinit var headTitle: TextView
+    private var fab: ScrollFab? = null
+    private lateinit var sendBtn: FrameLayout
+    private lateinit var sendIcon: android.widget.ImageView
+    private var sendReady = false
+    private var loaded = false
+    private var loadFailed = false
+    private var postOpen = false
     private lateinit var input: EditText
     private lateinit var bottomBox: FrameLayout
     private lateinit var inputBar: LinearLayout
@@ -147,16 +221,27 @@ class V30CommentsActivity : V3Activity() {
     private var restrictedMe = false
     private var restrictBar: View? = null
     private var slow = 0
+    private var mediaOn = true
+    private val cvCache = HashMap<String, Pair<String, CommentView>>()
+    private var recPanel: View? = null
+    private lateinit var micIcon: SvgIcon
     private var amOwner = false
+    private val sel = LinkedHashSet<String>()
+    private var selecting = false
+    private lateinit var normalBar: View
+    private lateinit var selBar: View
+    private lateinit var selCount: TextView
     private var isOwner = false
     private var oid = ""
     private var me = ""
     private var sending = false
     private val main = Handler(Looper.getMainLooper())
+    // v57: the server pings this screen the moment someone comments (no waiting for the next check).
+    private val pulseHere: (Long, String) -> Unit = { c, k -> if (c == ch.id && k == "cmt" && !isFinishing) load(false) }
     private val poll = object : Runnable {
         override fun run() {
             load(false)
-            main.postDelayed(this, 4000)
+            main.postDelayed(this, if (Pulse.connected) 20000 else 4000)
         }
     }
 
@@ -171,89 +256,176 @@ class V30CommentsActivity : V3Activity() {
         }
         ch = found
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        setScreen(build())
+        setScreen(build(), s.surfaceContainer, s.surfaceContainer)
         // Opened before (or warmed when the channel was opened): shown at once.
         CommentsCache.get(ch.id, postId)?.let { apply(it) }
     }
 
     private fun build(): View {
+        // v46: as the channel itself: its bar on top, the chat wallpaper behind the comments, and a floating box
+        // (with a round send button) over the wallpaper at the bottom, as Telegram shows a post's comments.
         val root = column().apply { setBackgroundColor(s.surface) }
-        val bar = row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(8))
-        }
+        val bar = topBar(s.surfaceContainer)
         bar.addView(iconButton(R.drawable.ic_arrow_back, s.onSurface, Txt.back) { finish() })
+        bar.addView(AvatarView(this, ch.title, 40, ch.photoPath).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, lp(dp(40), dp(40)).apply { marginStart = dp(4) })
         val titles = column()
-        titles.addView(text(Tx6.cmtTitle, Ty.titleLarge, s.onSurface, 1))
-        sub = text(ch.title, Ty.bodySmall, s.onSurfaceVariant, 1)
+        headTitle = text(Tx6.cmtTitle, Ty.titleMedium, s.onSurface, 1)
+        titles.addView(headTitle)
+        sub = text(ch.title, Ty.labelMedium, s.onSurfaceVariant, 1)
         titles.addView(sub)
-        bar.addView(titles, lp(0, WRAP, 1f).apply { marginStart = dp(8) })
+        bar.addView(titles, lp(0, WRAP, 1f).apply { marginStart = dp(12) })
         lateinit var more: View
         more = iconButton(R.drawable.ic_more_vert, s.onSurface, Txt.more) { ownerMenu(more) }
         more.visibility = if (ch.can("cmt")) View.VISIBLE else View.GONE
         bar.addView(more)
-        root.addView(bar, lp(MATCH, WRAP))
+        root.addView(bar, lp(MATCH, dp(64)))
+        normalBar = bar
+        val sb = topBar(s.surfaceContainer)
+        sb.addView(iconButton(R.drawable.ic_close, s.onSurface, Txt.cancel) { endSelect() })
+        selCount = text("", Ty.titleMedium, s.onSurface, 1)
+        sb.addView(selCount, lp(0, WRAP, 1f).apply { marginStart = dp(12) })
+        sb.addView(text(Tx48.cmtSelectAll, Ty.labelLarge, s.accent, 1).apply {
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rippleRound(s.accent, dpf(18f))
+            isClickable = true
+            setOnClickListener { selectAll() }
+        })
+        sb.addView(iconButton(R.drawable.ic_delete, s.error, Txt.delete) { deleteSelected() })
+        sb.visibility = View.GONE
+        selBar = sb
+        root.addView(sb, lp(MATCH, dp(64)))
 
+        val stage = FrameLayout(this)
+        stage.addView(ChatBackdrop.view(this, s) ?: WallpaperView(this, s), flp(MATCH, MATCH))
+        val body = column()
+        stage.addView(body, flp(MATCH, MATCH))
+        val history = FrameLayout(this)
         scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true }
-        list = column().apply { setPadding(dp(8), dp(8), dp(8), dp(12)) }
+        list = column().apply { setPadding(0, 0, 0, dp(10)) }
         scroll.addView(list)
-        root.addView(scroll, lp(MATCH, 0, 1f))
+        history.addView(scroll, flp(MATCH, MATCH))
+        // The round arrow down: shows when you're well above the newest comments.
+        val f = ScrollFab(this, s)
+        f.getChildAt(0)?.contentDescription = Tx46u.toLatest
+        f.onTap = { scroll.smoothScrollTo(0, list.height) }
+        fab = f
+        history.addView(f, flp(dp(56), dp(70), Gravity.BOTTOM or Gravity.END).apply { marginEnd = dp(10); bottomMargin = dp(4) })
+        scroll.setOnScrollChangeListener { _, _, y, _, _ -> fab?.update(list.height - (y + scroll.height) > dp(240)) }
+        // The keyboard opens (the screen gets shorter): the newest comments stay in sight, as in Telegram.
+        scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val shrink = (oldBottom - oldTop) - (bottom - top)
+            if (shrink > 0 && oldBottom > oldTop && list.height - (scroll.scrollY + (oldBottom - oldTop)) < dp(80)) {
+                scroll.post { scroll.scrollBy(0, shrink) }
+            }
+        }
+        body.addView(history, lp(MATCH, 0, 1f))
 
-        // Who you're answering (above the box).
+        // The box: one floating card (who you're answering on top, then the words) and the round send button.
+        bottomBox = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        inputBar = row().apply {
+            gravity = Gravity.BOTTOM
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+        }
+        val field = column()
+        Discuss46.floating(field, s)
+        field.minimumHeight = dp(48)
+
+        // Who you're answering (inside the box, above the words).
         replyBar = row().apply {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
-            setPadding(dp(12), dp(6), dp(4), dp(6))
-            setBackgroundColor(s.surfaceContainer)
+            setPaddingRelative(dp(14), dp(6), dp(2), 0)
         }
-        replyBar.addView(SvgIcon(this, Icons20.CHAT, s.accent), lp(dp(20), dp(20)))
+        replyBar.addView(Discuss46.replyIcon(this, s.accent), lp(dp(22), dp(22)))
+        val rline = View(this).apply { background = rounded(s.accent, dpf(1f)) }
+        replyBar.addView(rline, lp(dp(2), dp(32)).apply { marginStart = dp(12) })
         val rcol = column()
-        replyName = text("", Ty.labelMedium, s.accent, 1)
-        replyText = text("", Ty.bodySmall, s.onSurfaceVariant, 1)
+        replyName = text("", Ty.labelLarge, s.accent, 1).apply { style(Ty.labelLarge, s.accent, 600) }
+        replyText = text("", Ty.bodyMedium, s.onSurfaceVariant, 1).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG }
         rcol.addView(replyName)
         rcol.addView(replyText)
-        replyBar.addView(rcol, lp(0, WRAP, 1f).apply { marginStart = dp(10) })
-        replyBar.addView(iconButton(R.drawable.ic_close, s.onSurfaceVariant, Txt.close) { setReply(null) })
-        root.addView(replyBar, lp(MATCH, WRAP))
+        replyBar.addView(rcol, lp(0, WRAP, 1f).apply { marginStart = dp(8) })
+        replyBar.addView(iconButton(R.drawable.ic_close, s.onSurfaceVariant, Txt.close) { setReply(null) }, lp(dp(44), dp(44)))
+        field.addView(replyBar, lp(MATCH, WRAP))
 
-        bottomBox = FrameLayout(this).apply { setBackgroundColor(s.surfaceContainer) }
-        inputBar = row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+        val words = row().apply {
+            gravity = Gravity.BOTTOM
+            setPaddingRelative(dp(2), 0, dp(6), 0)
         }
-        inputBar.addView(iconButton(R.drawable.ic_mood, s.onSurfaceVariant, Tx6.cmtEmoji) { emojiSheet() })
+        words.addView(iconButton(R.drawable.ic_mood, s.onSurfaceVariant, Tx6.cmtEmoji) { emojiSheet() }, lp(dp(44), dp(48)))
         input = EditText(this).apply {
             hint = Tx6.cmtHint
+            style(Ty.bodyLarge, s.onSurface)
             setHintTextColor(s.onSurfaceVariant)
-            setTextColor(s.onSurface)
-            textSize = 16f
             background = null
+            setPadding(dp(4), dp(12), dp(4), dp(12))
+            minHeight = dp(48)
             maxLines = 5
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+            textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+            highlightColor = alpha(s.accent, 0.35f)
+            if (android.os.Build.VERSION.SDK_INT >= 29) textCursorDrawable = rounded(s.accent, 0f).apply { setSize(dp(2), dp(22)) }
             filters = arrayOf(InputFilter.LengthFilter(Limits.COMMENT))
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         PkSpanCtx.guard(input)
-        inputBar.addView(input, lp(0, WRAP, 1f))
+        words.addView(input, lp(0, WRAP, 1f))
         // Select words: bold, italic, underline, strike, code, quote, spoiler, link (as in posts).
         FormatMenu.attach(this, s, input)
         pkBox.isClickable = true
         pkBox.setOnClickListener { setPk("") }
-        inputBar.addView(pkBox, lp(dp(32), dp(32)).apply { marginEnd = dp(4) })
-        inputBar.addView(iconButton(R.drawable.ic_send, s.accent, Tx6.cmtSend) { send() })
+        words.addView(pkBox, lp(dp(32), dp(32)).apply { marginStart = dp(4); bottomMargin = dp(8) })
+        field.addView(words, lp(MATCH, WRAP))
+        inputBar.addView(field, lp(0, WRAP, 1f))
+
+        // Send: a round button beside the box, in the accent colour once there is something to send.
+        sendIcon = android.widget.ImageView(this).apply { setImageResource(R.drawable.ic_send) }
+        sendBtn = FrameLayout(this).apply {
+            contentDescription = Tx6.cmtSend
+            isClickable = true
+            isFocusable = true
+            elevation = dpf(2f)
+            setOnClickListener { if (sendReady || !(mediaOn || amOwner || isOwner)) send() else startVoice() }
+            addView(sendIcon, flp(dp(22), dp(22), Gravity.CENTER))
+            micIcon = SvgIcon(this@V30CommentsActivity, Icons20.MIC, s.onSurface)
+            addView(micIcon, flp(dp(24), dp(24), Gravity.CENTER))
+        }
+        inputBar.addView(sendBtn, lp(dp(48), dp(48)).apply { marginStart = dp(6) })
+        Discuss46.paintSend(sendBtn, sendIcon, s, false, false)
+        updateSendIcon()
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                val ready = e.toString().isNotBlank() || pk.isNotEmpty()
+                if (ready != sendReady) {
+                    sendReady = ready
+                    Discuss46.paintSend(sendBtn, sendIcon, s, ready, true)
+                    updateSendIcon()
+                }
+            }
+        })
         bottomBox.addView(inputBar, flp(MATCH, WRAP))
         closedNote = text(Tx6.cmtClosed, Ty.bodyMedium, s.onSurfaceVariant, 2).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             visibility = View.GONE
         }
-        bottomBox.addView(closedNote, flp(MATCH, WRAP))
+        Discuss46.floating(closedNote, s)
+        bottomBox.addView(closedNote, flp(MATCH, WRAP).apply { setMargins(dp(8), dp(6), dp(8), dp(8)) })
         val rb = Restricts.bar(this, s).apply { visibility = View.GONE }
+        Discuss46.floating(rb, s)
         restrictBar = rb
-        bottomBox.addView(rb, flp(MATCH, WRAP))
-        root.addView(bottomBox, lp(MATCH, WRAP))
+        bottomBox.addView(rb, flp(MATCH, WRAP).apply { setMargins(dp(8), dp(6), dp(8), dp(8)) })
+        body.addView(bottomBox, lp(MATCH, WRAP))
+        root.addView(stage, lp(MATCH, 0, 1f))
         Restricts.me(this, ch) { on -> if (on != restrictedMe && !isFinishing) { restrictedMe = on; drawBottom() } }
         draw()
+        // Opening: the comments and the box come in softly.
+        Discuss46.rise(list, 14f)
+        Discuss46.rise(bottomBox, 18f, 60L)
         return root
     }
 
@@ -261,6 +433,8 @@ class V30CommentsActivity : V3Activity() {
         super.onResume()
         main.removeCallbacks(poll)
         main.post(poll)
+        Pulse.listen(pulseHere)
+        Pulse.currentOpen = ch.id
     }
 
     override fun onPause() {
@@ -281,6 +455,11 @@ class V30CommentsActivity : V3Activity() {
                     errorNote(Tx6.cmtOff)
                     finish()
                 }
+                // v46 (look only): nothing shown yet: the first chip says it will try again (the poll does).
+                if (!loaded && !loadFailed && !isFinishing) {
+                    loadFailed = true
+                    draw()
+                }
                 return@call
             }
             if (!d.optBoolean("same")) CommentsCache.put(ch.id, postId, d)
@@ -290,10 +469,12 @@ class V30CommentsActivity : V3Activity() {
 
     /** An answer from the server (or the one kept from before): shown. */
     private fun apply(d: JSONObject) {
+        loaded = true
         run {
             val wasClosed = closed
             closed = d.optBoolean("closed")
             slow = d.optInt("slow")
+            if (d.has("media")) { mediaOn = d.optBoolean("media", true); if (::micIcon.isInitialized) updateSendIcon() }
             amOwner = d.optBoolean("owner")
             isOwner = d.optBoolean("own")
             oid = d.optString("oid")
@@ -303,7 +484,7 @@ class V30CommentsActivity : V3Activity() {
                 if (wasClosed != closed) drawBottom()
                 return
             }
-            val a = d.optJSONArray("items") ?: return
+            val a = CommentsCache.strip("${ch.id}:$postId", d).optJSONArray("items") ?: return
             // Yours still on its way stays on the screen until the server has it.
             val waiting = items.filter { it.pending }
             items = (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { o -> Cmt(o) } } + waiting
@@ -315,25 +496,36 @@ class V30CommentsActivity : V3Activity() {
 
     private fun draw() {
         val stick = atBottom()
+        cvCache.keys.retainAll(items.map { it.id }.toSet())
         list.removeAllViews()
-        // The post itself, on top (short).
+        // The post itself, on top (a few lines; a tap shows the rest).
         val post = ch.posts.firstOrNull { it.cloud && it.id == postId }
-        val head = column().apply {
-            background = rounded(s.surfaceContainerHigh, dpf(14f))
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+        list.addView(Discuss46.postCard(this, s, ch, post, Tx6.pinPhoto, postOpen) { postOpen = it }, lp(MATCH, WRAP))
+        when {
+            items.isEmpty() && !loaded -> list.addView(Discuss46.loading(this, s, loadFailed), lp(MATCH, WRAP))
+            items.isEmpty() -> list.addView(Discuss46.empty(this, s), lp(MATCH, WRAP))
+            else -> list.addView(Discuss46.chip(this, s, Tx46u.started), lp(MATCH, WRAP))
         }
-        head.addView(text(ch.title, Ty.labelLarge, s.accent, 1))
-        val ptext = post?.let { RichText.plain(it.text).trim() }.orEmpty().ifEmpty { Tx6.pinPhoto }
-        head.addView(text(ptext, Ty.bodyMedium, s.onSurface, 4).apply { textDirection = View.TEXT_DIRECTION_FIRST_STRONG })
-        list.addView(head, lp(MATCH, WRAP).apply { bottomMargin = dp(12) })
-        if (items.isEmpty()) {
-            list.addView(text(Tx6.cmtEmpty, Ty.bodyMedium, s.onSurfaceVariant, 2).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(16), dp(32), dp(16), dp(32))
-            }, lp(MATCH, WRAP))
+        // v46: comments in a row from one person within a few minutes sit close together (one picture, one
+        // name, one tail), a date chip where the day changes, as in Telegram.
+        val gap = 5 * 60_000L
+        items.forEachIndexed { i, c ->
+            val prev = items.getOrNull(i - 1)
+            val next = items.getOrNull(i + 1)
+            val daySec = c.at / 1000L
+            val prevSec = prev?.let { it.at / 1000L } ?: (post?.date ?: daySec)
+            val newDay = c.at > 0L && prevSec > 0L && !Fmt2.sameDay(prevSec, daySec)
+            if (newDay) list.addView(Discuss46.chip(this, s, Time3.day(this, daySec)), lp(MATCH, WRAP))
+            val joinsOlder = !newDay && prev != null && prev.uid == c.uid && c.at - prev.at in 0..gap
+            val joinsNewer = next != null && next.uid == c.uid && next.at - c.at in 0..gap && Fmt2.sameDay(next.at / 1000L, daySec)
+            val sig = c.id + "|" + joinsOlder + joinsNewer + "|" + c.rx + c.mine + c.pending + c.failed + selecting + sel.contains(c.id) + c.text + c.e + c.voiceId
+            val old = cvCache[c.id]
+            val cv = if (old != null && old.first == sig) old.second else CommentView(c, joinsOlder, joinsNewer).also { cvCache[c.id] = Pair(sig, it) }
+            (cv.parent as? android.view.ViewGroup)?.removeView(cv)
+            list.addView(cv, lp(MATCH, WRAP).apply { topMargin = dp(if (joinsOlder) 2 else if (i == 0 || newDay) 2 else 8) })
         }
-        items.forEach { list.addView(CommentView(it), lp(MATCH, WRAP).apply { topMargin = dp(4) }) }
-        sub.text = if (items.isEmpty()) ch.title else String.format(Locale.US, Tx6.cmtCount, items.size)
+        headTitle.text = if (items.isEmpty()) Tx6.cmtTitle else Tx46u.count(items.size)
+        sub.text = ch.title
         drawBottom()
         if (stick) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
@@ -352,8 +544,13 @@ class V30CommentsActivity : V3Activity() {
     /* ---------- one comment ---------- */
 
     @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
-    private inner class CommentView(val c: Cmt) : FrameLayout(this@V30CommentsActivity) {
-        private val swipeIcon = SvgIcon(context, Icons20.CHAT, s.accent).apply { alpha = 0f }
+    private inner class CommentView(val c: Cmt, joinsOlder: Boolean = false, joinsNewer: Boolean = false) : FrameLayout(this@V30CommentsActivity) {
+        // v46: the reply arrow in a small round disc that grows as you swipe (as in Telegram).
+        private val swipeIcon = FrameLayout(context).apply {
+            background = oval(alpha(s.surfaceContainerHigh, 0.95f))
+            alpha = 0f
+            addView(Discuss46.replyIcon(context, s.accent), flp(dp(18), dp(18), Gravity.CENTER))
+        }
         private val body = row()
         private var downX = 0f
         private var downY = 0f
@@ -361,45 +558,61 @@ class V30CommentsActivity : V3Activity() {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
         init {
-            addView(swipeIcon, LayoutParams(dp(24), dp(24), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(8) })
-            body.gravity = Gravity.BOTTOM
-            val face = AvatarView(context, c.name, 32)
-            if (c.photo.isNotEmpty()) RoomPics.into(this@V30CommentsActivity, c.photo, face)
-            face.isClickable = true
-            face.setOnClickListener { UserCardSheet(this@V30CommentsActivity, ch, c.uid, c.name, c.photo, c.pid, c.uid == me).show() }
-            body.addView(face, lp(dp(32), dp(32)))
-            // Compact like Telegram: small paddings, the time inside the last line (or after the reactions).
-            // v35: a tidy bubble: never narrower than ~42% of the screen (a short "مرحبا" no longer looks squeezed),
-            // rounded corners with a small "tail" corner next to the picture.
-            val bubble = column().apply {
-                background = tailBubble(s.surfaceContainerHigh)
-                setPadding(dp(12), dp(7), dp(12), dp(7))
-                minimumWidth = (resources.displayMetrics.widthPixels * 0.42f).toInt()
-            }
-            val nameRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
-            nameRow.addView(text(c.name, Ty.labelLarge, NameColors.of(c.uid), 1).apply {
-                isClickable = true
-                setOnClickListener { UserCardSheet(this@V30CommentsActivity, ch, c.uid, c.name, c.photo, c.pid, c.uid == me).show() }
-            })
-            if (c.verified) VerifiedMark.add(nameRow, context, 14)
-            if (c.uid.isNotEmpty() && c.uid == oid) {
-                nameRow.addView(text(Tx6.cmtOwnerTag, Ty.labelSmall, s.accent, 1), lp(WRAP, WRAP).apply { marginStart = dp(6) })
-            }
-            // v35: the name only (no ID here; the profile shows it), with the emoji status if there is one.
-            bubble.addView(nameRow)
-            if (c.rpId.isNotEmpty()) {
-                val q = row().apply {
-                    background = rounded(alpha(s.accent, 0.12f), dpf(6f))
-                    setPadding(0, dp(2), dp(8), dp(2))
-                    isClickable = true
-                    setOnClickListener { jumpTo(c.rpId) }
+            // The swipe always goes to the right, so the arrow waits on the left (in Arabic too).
+            addView(swipeIcon, LayoutParams(dp(32), dp(32), Gravity.CENTER_VERTICAL or Gravity.LEFT).apply { leftMargin = dp(10) })
+            // v46: as in Telegram: others' comments on the starting side with their picture beside the last one
+            // of a run; yours on the other side in a softly tinted bubble, without your picture or name.
+            val own = me.isNotEmpty() && c.uid == me
+            val rtl = rtl3
+            val tail = !joinsNewer
+            val tailW = dp(Discuss46.TAIL)
+            body.gravity = if (own) Gravity.BOTTOM or Gravity.END else Gravity.BOTTOM
+            body.setPaddingRelative(dp(8), 0, dp(8), 0)
+            if (!own) {
+                if (joinsNewer) {
+                    body.addView(View(context), lp(dp(34), 1))
+                } else {
+                    val face = AvatarView(context, c.name, 34)
+                    if (c.photo.isNotEmpty()) RoomPics.into(this@V30CommentsActivity, c.photo, face)
+                    face.isClickable = true
+                    face.contentDescription = c.name
+                    face.setOnClickListener { UserCardSheet(this@V30CommentsActivity, ch, c.uid, c.name, c.photo, c.pid, c.uid == me).show() }
+                    body.addView(face, lp(dp(34), dp(34)))
                 }
-                q.addView(View(context).apply { background = rounded(s.accent, dpf(1.5f)) }, lp(dp(3), MATCH))
-                val qc = column()
-                qc.addView(text(c.rpName, Ty.labelMedium, s.accent, 1))
-                qc.addView(text(c.rpText, Ty.bodySmall, s.onSurfaceVariant, 1))
-                q.addView(qc, lp(WRAP, WRAP).apply { marginStart = dp(6) })
-                bubble.addView(q, lp(WRAP, WRAP).apply { topMargin = dp(3) })
+            }
+            // The bubble: Passkal's own bubble shape (round corners, a small one where a run joins, the tail
+            // beside the picture on the last one). The time sits inside the last line.
+            val fill = if (own) Discuss46.ownFill(s) else s.surfaceContainerHigh
+            val big = dpf(if (own) 18f else Discuss46.BIG)
+            val tailRtl = if (own) !rtl else rtl
+            val bubble = column().apply {
+                background = BubbleDrawable(fill, big, dpf(Discuss46.SMALL), tailW.toFloat(), joinsOlder, joinsNewer, tail, tailRtl)
+                foreground = ripple(s.onSurface, null, BubbleDrawable(Color.WHITE, big, dpf(Discuss46.SMALL), tailW.toFloat(), joinsOlder, joinsNewer, tail, tailRtl))
+                if (own) setPaddingRelative(dp(11), dp(4), tailW + dp(10), dp(4))
+                else setPaddingRelative(tailW + dp(10), dp(4), dp(11), dp(4))
+                minimumWidth = minOf(dp(120), (resources.displayMetrics.widthPixels * 0.3f).toInt())
+            }
+            if (!own && !joinsOlder) {
+                val nameRow = row().apply { gravity = Gravity.CENTER_VERTICAL }
+                nameRow.addView(text(c.name, Ty.labelLarge, Discuss46.nameColor(s, c.uid), 1).apply {
+                    style(Ty.labelLarge, Discuss46.nameColor(s, c.uid), 600)
+                    isClickable = true
+                    setOnClickListener { UserCardSheet(this@V30CommentsActivity, ch, c.uid, c.name, c.photo, c.pid, c.uid == me).show() }
+                })
+                if (c.verified || (c.uid.isNotEmpty() && c.uid == oid && (ch.official || ch.verified))) VerifiedMark.add(nameRow, context, 14)
+                if (c.uid.isNotEmpty() && c.uid == oid) {
+                    nameRow.addView(text(Tx6.cmtOwnerTag, Ty.labelSmall, s.onSurfaceVariant, 1).apply {
+                        background = rounded(alpha(s.accent, 0.12f), dpf(8f))
+                        setTextColor(s.accent)
+                        setPadding(dp(6), dp(1), dp(6), dp(1))
+                    }, lp(WRAP, WRAP).apply { marginStart = dp(6) })
+                }
+                // v35: the name only (no ID here; the profile shows it), with the emoji status if there is one.
+                bubble.addView(nameRow, lp(WRAP, WRAP).apply { bottomMargin = dp(1) })
+            }
+            if (c.rpId.isNotEmpty()) {
+                val q = Discuss46.quote(this@V30CommentsActivity, s, c.rpName, c.rpText) { jumpTo(c.rpId) }
+                bubble.addView(q, lp(MATCH, WRAP).apply { topMargin = dp(3); bottomMargin = dp(1) })
             }
             val onlyEmoji = c.text.isEmpty() && c.e.isNotEmpty()
             // Older comments kept one moving emoji apart from the text: alone it is big; with text it
@@ -408,9 +621,13 @@ class V30CommentsActivity : V3Activity() {
             if (onlyEmoji && PkStore.isId(c.e)) {
                 bubble.addView(PkView(context, c.e, loop = true), lp(dp(64), dp(64)).apply { topMargin = dp(3) })
             }
-            val clock = text(if (c.pending) "◷" else android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(c.at)), Ty.labelSmall, s.onSurfaceVariant, 1).apply {
-                textDirection = View.TEXT_DIRECTION_LTR
-                textSize = 11f
+            val clock = Discuss46.timeText(this@V30CommentsActivity, s, c, own)
+            val voiceAlone = c.voiceId.isNotEmpty() && c.text.isEmpty() && c.rx.isEmpty()
+            if (c.voiceId.isNotEmpty()) {
+                val media = CloudMedia(c.voiceId, "voice", "voice.m4a", c.voiceSize, "audio/mp4", 0, 0, "", c.voiceDur, c.voiceWave)
+                val fake = Post(c.id.hashCode(), c.at / 1000L, "")
+                bubble.addView(VoiceBubble(this@V30CommentsActivity, s, ch, fake, media, c.voicePath, if (voiceAlone) clock else null) { if (selecting) toggleSel(c) else menu(c, bubble) },
+                    lp(WRAP, WRAP).apply { topMargin = dp(2) })
             }
             // Formatting, quotes and code (a tap on code copies it); links open through the safe preview.
             val blocks = if (c.text.isEmpty()) emptyList() else if (c.ents.isNotEmpty()) Ents.blocks(c.text, c.ents) else RichText.blocks(c.text)
@@ -421,9 +638,8 @@ class V30CommentsActivity : V3Activity() {
                         val rich = b.ents.isNotEmpty()
                         val sp = if (rich) Ents.render(s, b.text, b.ents) { url -> LinkGuard.open(this@V30CommentsActivity, s, url) }
                         else RichText3.paragraph(s, b.text) { url -> LinkGuard.open(this@V30CommentsActivity, s, url) }
-                        val tv = (if (rich && Ents.hasSpoiler(b.ents)) spoilerText(sp, Ty.bodyLarge, s.onSurface) else text(sp, Ty.bodyLarge, s.onSurface)).apply {
+                        val tv = (if (rich && Ents.hasSpoiler(b.ents)) spoilerText(sp, Ty.post, s.onSurface) else text(sp, Ty.post, s.onSurface)).apply {
                             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-                            setLineSpacing(0f, 1f)
                             includeFontPadding = false
                             setOnTouchListener(LinkTouch())
                         }
@@ -439,7 +655,7 @@ class V30CommentsActivity : V3Activity() {
                     }
                 }
             }
-            if (c.rx.isNotEmpty() || c.text.isEmpty() || endsWithCode || legacyPk) {
+            if (c.rx.isNotEmpty() || (c.text.isEmpty() && !voiceAlone) || endsWithCode || legacyPk) {
                 val end = row().apply { gravity = Gravity.CENTER_VERTICAL }
                 if (legacyPk) end.addView(PkView(context, c.e, loop = true), lp(dp(22), dp(22)).apply { marginEnd = dp(6) })
                 if (c.rx.isNotEmpty()) {
@@ -450,14 +666,17 @@ class V30CommentsActivity : V3Activity() {
                     end.addView(flow, lp(WRAP, WRAP).apply { marginEnd = dp(8) })
                 }
                 end.addView(clock)
-                bubble.addView(end, lp(WRAP, WRAP).apply { topMargin = dp(4) })
+                bubble.addView(end, lp(WRAP, WRAP).apply { topMargin = dp(4); gravity = Gravity.END })
             }
-            body.addView(bubble, lp(WRAP, WRAP).apply { marginStart = dp(6); marginEnd = dp(56) })
+            val blp = lp(WRAP, WRAP)
+            if (own) blp.marginStart = dp(56) else { blp.marginStart = dp(4); blp.marginEnd = dp(48) }
+            body.addView(bubble, blp)
             addView(body, LayoutParams(MATCH, WRAP))
             bubble.isClickable = true
             bubble.isLongClickable = true
-            bubble.setOnLongClickListener { menu(c, bubble); true }
-            bubble.setOnClickListener { menu(c, bubble) }
+            bubble.setOnLongClickListener { if (selecting) toggleSel(c) else menu(c, bubble); true }
+            bubble.setOnClickListener { if (selecting) toggleSel(c) else menu(c, bubble) }
+            if (selecting && sel.contains(c.id)) setBackgroundColor(alpha(s.accent, 0.22f))
         }
 
         // Swipe right: answer this comment.
@@ -486,7 +705,10 @@ class V30CommentsActivity : V3Activity() {
             when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     body.translationX = dx
-                    swipeIcon.alpha = (dx / dpf(60f)).coerceIn(0f, 1f)
+                    val p = (dx / dpf(60f)).coerceIn(0f, 1f)
+                    swipeIcon.alpha = p
+                    swipeIcon.scaleX = 0.5f + 0.5f * p
+                    swipeIcon.scaleY = 0.5f + 0.5f * p
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dx >= dpf(60f)) {
@@ -507,8 +729,15 @@ class V30CommentsActivity : V3Activity() {
             val v = list.getChildAt(i)
             if (v is CommentView && v.c.id == id) {
                 scroll.smoothScrollTo(0, (v.top - dp(80)).coerceAtLeast(0))
-                v.setBackgroundColor(alpha(s.accent, 0.18f))
-                v.postDelayed({ v.setBackgroundColor(Color.TRANSPARENT) }, 900)
+                // v46: the comment glows a moment, then fades back (instead of switching off at once).
+                val glow = android.graphics.drawable.ColorDrawable(alpha(s.accent, 0.18f))
+                v.background = glow
+                android.animation.ValueAnimator.ofInt(255, 0).apply {
+                    startDelay = 650
+                    duration = 450
+                    addUpdateListener { glow.alpha = it.animatedValue as Int }
+                    start()
+                }
                 return
             }
         }
@@ -523,6 +752,7 @@ class V30CommentsActivity : V3Activity() {
         if (Rx12.on(ch)) acts.add(SheetAction(Tx6.cmtReact, R.drawable.ic_mood) { reactSheet(c) })
         if (c.text.isNotEmpty()) acts.add(SheetAction(Txt.copy, R.drawable.ic_content_copy) { copyNote(c.text, Txt.copied) })
         val mine = c.uid == me
+        if (ch.owned || amOwner || mine) acts.add(SheetAction(Tx48.cmtSelect, R.drawable.ic_check) { startSelect(c) })
         if (ch.owned || amOwner || mine) acts.add(SheetAction(Txt.delete, R.drawable.ic_delete, danger = true) { delete(c) })
         // v35: the owner (or an admin who may ban) restricts a person here: no comments, reactions or messages.
         if (!mine && ch.cloud && ch.can("ban")) {
@@ -534,27 +764,13 @@ class V30CommentsActivity : V3Activity() {
         CenterMenu.show(this, s, menuPreview(c), acts)
     }
 
-    /** A rounded bubble whose bottom corner beside the picture is small (where the bubble "comes from"). */
-    private fun tailBubble(color: Int): android.graphics.drawable.GradientDrawable {
-        val r = dpf(18f)
-        val t = dpf(6f)
-        val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
-        // Corners: top-left, top-right, bottom-right, bottom-left (two numbers each). The picture is at the start side.
-        val bl = if (rtl) r else t
-        val br = if (rtl) t else r
-        return android.graphics.drawable.GradientDrawable().apply {
-            setColor(color)
-            cornerRadii = floatArrayOf(r, r, r, r, br, br, bl, bl)
-        }
-    }
-
     /** The comment itself, shown above its actions in the middle of the screen. */
     private fun menuPreview(c: Cmt): View {
         val box = column().apply {
-            background = rounded(s.surfaceContainerHigh, dpf(18f))
+            background = rounded(if (me.isNotEmpty() && c.uid == me) Discuss46.ownFill(s) else s.surfaceContainerHigh, dpf(Discuss46.BIG))
             setPadding(dp(14), dp(10), dp(14), dp(10))
         }
-        box.addView(text(c.name, Ty.labelLarge, NameColors.of(c.uid), 1))
+        box.addView(text(c.name, Ty.labelLarge, Discuss46.nameColor(s, c.uid), 1).apply { style(Ty.labelLarge, Discuss46.nameColor(s, c.uid), 600) })
         val shown = c.text.ifEmpty { "✨" }
         val sp: CharSequence = if (c.ents.length > 2) Ents.render(s, shown, c.ents) { } else shown
         box.addView(text("", Ty.bodyLarge, s.onSurface, 4).apply {
@@ -591,9 +807,74 @@ class V30CommentsActivity : V3Activity() {
         }
     }
 
+    @Deprecated("back")
+    override fun onBackPressed() {
+        if (selecting) endSelect() else super.onBackPressed()
+    }
+
+    private fun canDel(c: Cmt) = !c.pending && !c.failed && (ch.owned || amOwner || (me.isNotEmpty() && c.uid == me))
+
+    private fun startSelect(c: Cmt) {
+        selecting = true
+        sel.clear()
+        sel.add(c.id)
+        normalBar.visibility = View.GONE
+        selBar.visibility = View.VISIBLE
+        selUpdate()
+    }
+
+    private fun endSelect() {
+        selecting = false
+        sel.clear()
+        selBar.visibility = View.GONE
+        normalBar.visibility = View.VISIBLE
+        draw()
+    }
+
+    private fun toggleSel(c: Cmt) {
+        if (!canDel(c)) return
+        if (!sel.add(c.id)) sel.remove(c.id)
+        if (sel.isEmpty()) endSelect() else selUpdate()
+    }
+
+    private fun selectAll() {
+        val all = items.filter { canDel(it) }.map { it.id }
+        if (sel.size >= all.size) sel.clear() else sel.addAll(all)
+        if (sel.isEmpty()) endSelect() else selUpdate()
+    }
+
+    private fun selUpdate() {
+        selCount.text = sel.size.toString()
+        draw()
+    }
+
+    private fun deleteSelected() {
+        val ids = sel.toList()
+        if (ids.isEmpty()) return
+        MgDialog.show(this, s, Tx6.cmtDeleteTitle, Tx48.cmtDeleteMany(ids.size), Txt.delete, Txt.cancel) {
+            items = items.filter { !ids.contains(it.id) }
+            CommentsCache.forget(ch.id, postId, ids)
+            selecting = false
+            sel.clear()
+            selBar.visibility = View.GONE
+            normalBar.visibility = View.VISIBLE
+            draw()
+            var left = ids.size
+            ids.forEach { id ->
+                Api.call(this, "POST", "/v1/comments/delete", JSONObject().put("channel", ch.id).put("post", postId).put("id", id)) { r ->
+                    if (isFinishing) return@call
+                    if (!r.ok) errorNote(Cloud.message(r.error ?: "network"))
+                    left--
+                    if (left == 0) load(true)
+                }
+            }
+        }
+    }
+
     private fun delete(c: Cmt) {
         MgDialog.show(this, s, Tx6.cmtDeleteTitle, Tx6.cmtDeleteBody, Txt.delete, Txt.cancel) {
             items = items.filter { it.id != c.id }
+            CommentsCache.forget(ch.id, postId, listOf(c.id))
             draw()
             Api.call(this, "POST", "/v1/comments/delete", JSONObject().put("channel", ch.id).put("post", postId).put("id", c.id)) { r ->
                 if (isFinishing) return@call
@@ -605,9 +886,9 @@ class V30CommentsActivity : V3Activity() {
 
     private fun setReply(c: Cmt?) {
         replyTo = c
-        replyBar.visibility = if (c == null) View.GONE else View.VISIBLE
+        Discuss46.showReply(replyBar, c != null)
         if (c != null) {
-            replyName.text = c.name
+            replyName.text = String.format(Locale.US, Tx46u.replyTo, c.name)
             replyText.text = c.text.ifEmpty { "✨" }
             input.requestFocus()
             (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(input, 0)
@@ -647,6 +928,85 @@ class V30CommentsActivity : V3Activity() {
         sheet.show()
     }
 
+    private fun updateSendIcon() {
+        val mic = !sendReady && (mediaOn || amOwner || isOwner)
+        micIcon.visibility = if (mic) View.VISIBLE else View.GONE
+        sendIcon.visibility = if (mic) View.GONE else View.VISIBLE
+    }
+
+    private fun startVoice() {
+        if (recPanel != null || sending || closed) return
+        if (RoomMicGuard.busy()) return BusyCard(this, Tx48.voiceBusyTitle, Tx48.voiceInCallText).show()
+        withPermission(android.Manifest.permission.RECORD_AUDIO) { ok ->
+            if (!ok || isFinishing) return@withPermission
+            if (RoomMicGuard.busy()) return@withPermission BusyCard(this, Tx48.voiceBusyTitle, Tx48.voiceInCallText).show()
+            VoicePlayer.stop()
+            val panel = RecordPanel(this, s, onClose = {
+                recPanel?.let { bottomBox.removeView(it) }
+                recPanel = null
+                inputBar.visibility = View.VISIBLE
+            }, onSend = { file, dur, wave -> sendVoice(file, dur, wave) })
+            hideKeyboard()
+            inputBar.visibility = View.GONE
+            bottomBox.addView(panel, 0, flp(MATCH, WRAP))
+            recPanel = panel
+            if (!panel.begin()) {
+                bottomBox.removeView(panel)
+                recPanel = null
+                inputBar.visibility = View.VISIBLE
+                errorNote(Tx6.voiceFailed)
+            }
+        }
+    }
+
+    private fun sendVoice(file: java.io.File, dur: Int, wave: String) {
+        val keep = java.io.File(java.io.File(filesDir, "outbox").apply { mkdirs() }, file.name)
+        val path = if (file.renameTo(keep)) keep.absolutePath else file.absolutePath
+        val local = JSONObject().put("id", "local_" + System.nanoTime()).put("uid", me).put("name", Session.displayName(this))
+            .put("photo", ProfileStore.photoKey(this)).put("pid", ProfileStore.pid(this)).put("text", "").put("e", "")
+            .put("at", System.currentTimeMillis())
+            .put("voice", JSONObject().put("id", "local").put("dur", dur).put("w", wave).put("size", 0))
+        replyTo?.let { local.put("rp", JSONObject().put("id", it.id).put("name", it.name).put("text", it.text.take(80))) }
+        val temp = Cmt(local).also { it.pending = true; it.voicePath = path }
+        val reply = replyTo
+        items = items + temp
+        setReply(null)
+        draw()
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        val app = applicationContext
+        val fail = { err: String? ->
+            temp.pending = false
+            temp.failed = true
+            temp.drop = { items = items.filter { it !== temp }; draw() }
+            draw()
+            errorNote(when (err) {
+                "slow_mode" -> String.format(Locale.US, Tx6.cmtSlowMode, slowLabel(slow))
+                "slow_down" -> Tx6.cmtSlowDown
+                "comments_closed" -> Tx6.cmtClosed
+                "media_off" -> Tx48.cmtMediaOff
+                else -> Cloud.message(err ?: "network")
+            })
+        }
+        Transfer.upload(app, java.io.File(path), "voice", "voice.m4a", "audio/mp4", mapOf("X-Dur" to dur.toString(), "X-Wave" to wave)) { u ->
+            if (isFinishing) return@upload
+            if (!u.ok) return@upload fail(u.error)
+            val body = JSONObject().put("channel", ch.id).put("post", postId).put("text", "").put("e", "")
+                .put("voice", JSONObject().put("id", u.id).put("dur", dur))
+            reply?.let { body.put("reply", it.id) }
+            Api.call(this, "POST", "/v1/comments/add", body) { r ->
+                if (isFinishing) return@call
+                if (!r.ok) return@call fail(r.error)
+                try {
+                    val media = CloudMedia(u.id, "voice", "voice.m4a", 0L, "audio/mp4", 0, 0, "", dur, wave)
+                    java.io.File(path).copyTo(VoiceFiles.local(app, media), overwrite = true)
+                } catch (e: Throwable) {}
+                r.data?.optJSONObject("comment")?.let { o -> items = items.map { if (it === temp) Cmt(o) else it } }
+                draw()
+                load(true)
+            }
+        }
+    }
+
     private fun send() {
         if (sending || closed) return
         val raw = input.text.toString()
@@ -669,27 +1029,38 @@ class V30CommentsActivity : V3Activity() {
         val keepText = text
         val keepPk = pk
         items = items + temp
+        CommentsCache.add(ch.id, postId, local)
         input.setText("")
         setPk("")
         setReply(null)
         draw()
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         sending = false
-        Api.call(this, "POST", "/v1/comments/add", body) { r ->
+        val localId = local.optString("id")
+        Api.call(applicationContext, "POST", "/v1/comments/add", body) { r ->
+            if (r.ok) r.data?.optJSONObject("comment")?.let { CommentsCache.add(ch.id, postId, it, localId) }
+            else CommentsCache.forget(ch.id, postId, listOf(localId))
             if (isFinishing) return@call
             if (!r.ok) {
-                items = items.filter { it !== temp }
-                draw()
-                if (input.text.isEmpty()) {
-                    input.setText(keepText)
-                    input.setSelection(input.text.length)
-                    setPk(keepPk)
-                }
                 if (r.error == "restricted") {
+                    items = items.filter { it !== temp }
+                    draw()
                     Restricts.markMe(ch.id, true)
                     restrictedMe = true
                     return@call drawBottom()
                 }
+                temp.pending = false
+                temp.failed = true
+                temp.drop = {
+                    items = items.filter { it !== temp }
+                    draw()
+                    if (input.text.isEmpty()) {
+                        input.setText(keepText)
+                        input.setSelection(input.text.length)
+                        setPk(keepPk)
+                    }
+                }
+                draw()
                 return@call errorNote(when (r.error) {
                     "duplicate" -> Tx6.cmtDup
                     "slow_mode" -> String.format(Locale.US, Tx6.cmtSlowMode, slowLabel(slow))
@@ -724,23 +1095,54 @@ class V30CommentsActivity : V3Activity() {
                     if (!isFinishing) { if (r.ok) load(true) else errorNote(Cloud.message(r.error ?: "network")) }
                 }
             })
-        acts.add(SheetAction(Tx6.cmtSlowTitle + " · " + slowLabel(slow), R.drawable.ic_clock) {
-                ActionSheet(this, Tx6.cmtSlowTitle, listOf(0, 3, 5, 10800).map { v ->
-                    SheetAction((if (v == slow) "✓  " else "") + slowLabel(v), R.drawable.ic_clock) {
-                        Api.call(this, "POST", "/v1/discuss/slow", JSONObject().put("channel", ch.id).put("secs", v)) { r ->
-                            if (!isFinishing) { if (r.ok) { slow = v; note(Tx6.cmtSaved) } else errorNote(Cloud.message(r.error ?: "network")) }
-                        }
-                    }
-                }).show()
-            })
-        acts.add(SheetAction(Tx6.cmtClearAll, R.drawable.ic_delete, danger = true) {
-                MgDialog.show(this, s, Tx6.cmtClearAll, Tx6.cmtClearBody, Txt.delete, Txt.cancel) {
-                    Api.call(this, "POST", "/v1/comments/clear", JSONObject().put("channel", ch.id).put("post", postId)) { r ->
-                        if (!isFinishing) { if (r.ok) { items = emptyList(); draw() } else errorNote(Cloud.message(r.error ?: "network")) }
-                    }
-                }
-            })
+        acts.add(SheetAction(Tx48.cmtSettings, R.drawable.ic_clock) { commentSettings() })
         MgMenu.show(anchor, s, acts)
     }
-}
 
+    /** Owner: this channel's comment settings (each channel has its own): voices, wait time, delete them all. */
+    private fun commentSettings() {
+        val acts = ArrayList<SheetAction>()
+        acts.add(SheetAction(if (mediaOn) Tx48.cmtMediaToggleOn else Tx48.cmtMediaToggleOff, R.drawable.ic_block) {
+            val v = !mediaOn
+            mediaOn = v
+            updateSendIcon()
+            note(Tx6.cmtSaved)
+            Api.call(this, "POST", "/v1/discuss/media", JSONObject().put("channel", ch.id).put("on", v)) { r ->
+                if (!isFinishing && !r.ok) { mediaOn = !v; updateSendIcon(); errorNote(Cloud.message(r.error ?: "network")) }
+            }
+        })
+        acts.add(SheetAction(Tx6.cmtSlowTitle + " · " + slowLabel(slow), R.drawable.ic_clock) {
+            ActionSheet(this, Tx6.cmtSlowTitle, listOf(0, 3, 5, 10800).map { v ->
+                SheetAction((if (v == slow) "✓  " else "") + slowLabel(v), R.drawable.ic_clock) {
+                    val old = slow
+                    slow = v
+                    note(Tx6.cmtSaved)
+                    Api.call(this, "POST", "/v1/discuss/slow", JSONObject().put("channel", ch.id).put("secs", v)) { r ->
+                        if (!isFinishing && !r.ok) { slow = old; errorNote(Cloud.message(r.error ?: "network")) }
+                    }
+                }
+            }).show()
+        })
+        acts.add(SheetAction(Tx6.cmtClearAll, R.drawable.ic_delete, danger = true) {
+            MgDialog.show(this, s, Tx6.cmtClearAll, Tx6.cmtClearBody, Txt.delete, Txt.cancel) {
+                CommentsCache.forgetAll(ch.id, postId)
+                items = emptyList()
+                draw()
+                Api.call(this, "POST", "/v1/comments/clear", JSONObject().put("channel", ch.id).put("post", postId)) { r ->
+                    if (!isFinishing && !r.ok) { errorNote(Cloud.message(r.error ?: "network")); load(true) }
+                }
+            }
+        })
+        acts.add(SheetAction(Tx48.cmtClearChannel, R.drawable.ic_delete, danger = true) {
+            MgDialog.show(this, s, Tx48.cmtClearChannel, Tx48.cmtClearChannelBody, Txt.delete, Txt.cancel) {
+                CommentsCache.clearChannel(ch.id)
+                items = emptyList()
+                draw()
+                Api.call(this, "POST", "/v1/comments/clearall", JSONObject().put("channel", ch.id)) { r ->
+                    if (!isFinishing && !r.ok) { errorNote(Cloud.message(r.error ?: "network")); load(true) }
+                }
+            }
+        })
+        ActionSheet(this, Tx48.cmtSettings, acts).show()
+    }
+}

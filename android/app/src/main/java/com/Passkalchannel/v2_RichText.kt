@@ -81,7 +81,7 @@ object DemoText {
         (2001L to 1) to "Tip: use `buildList { }` when you need to fill a list step by step.\n\n```kotlin\nval odd = buildList {\n    for (i in 1..9) if (i % 2 == 1) add(i)\n}\nprintln(odd) // [1, 3, 5, 7, 9]\n```",
         (2001L to 3) to "Read more in the release notes 👇\nhttps://kotlinlang.org/docs/whatsnew20.html",
         (2002L to 2) to "Compose tip: `remember { }` keeps a value across recompositions, `rememberSaveable { }` also survives rotation.\n\n```kotlin\nvar count by rememberSaveable { mutableStateOf(0) }\nButton(onClick = { count++ }) {\n    Text(\"Clicked \$count times\")\n}\n```",
-        (2003L to 1) to "نصيحة اليوم: اكتب الكود كأن الشخص الذي سيصونه يعرف عنوانك 😄\n#نصيحة",
+        (2003L to 1) to "نصيحة اليوم: اكتب الشيفرة كأن من سيصونها يعرف عنوانك 😄\n#نصيحة",
         (2004L to 1) to "Swap two variables without a temp:\n\n```python\na, b = 1, 2\na, b = b, a\nprint(a, b)  # 2 1\n```",
         (2004L to 2) to "f-strings can do math and formatting:\n\n```python\nprice = 19.99\nprint(f\"{price * 1.15:.2f}\")  # 22.99\n```",
         (2005L to 1) to "Undo the last commit but keep the changes:\n\n```bash\ngit reset --soft HEAD~1\n```\n#git",

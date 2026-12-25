@@ -9,6 +9,7 @@ import java.security.SecureRandom
 import org.json.JSONObject
 
 object Cloud {
+    @Volatile var listSynced = false
     /**
      * v36: two admins posting in the same channel at the same instant: one gets "busy" and sends again.
      * Up to 6 tries, each waiting a little longer, with a random part so the phones don't collide again.
@@ -48,12 +49,20 @@ object Cloud {
     fun toJson(ch: Channel): JSONObject = JSONObject()
         .put("id", ch.id).put("title", ch.title).put("about", ch.about).put("username", ch.username)
         .put("is_public", ch.isPublic).put("invite", ch.inviteLink).put("subscribers", ch.subscribers)
-        .put("verified", ch.verified).put("created_at", ch.createdAt).put("photo", ch.photoKey).put("photos", org.json.JSONArray(ch.photoKeys))
+        .put("verified", ch.verified).put("e2ee", ch.e2ee).put("idle_left", ch.idleLeft).put("created_at", ch.createdAt).put("photo", ch.photoKey).put("photos", org.json.JSONArray(ch.photoKeys))
         .put("last_text", ch.lastText).put("last_at", ch.lastAt).put("last_pid", ch.lastPid).put("unread", ch.unread)
         .put("official", ch.official).put("removed", ch.removed).put("perms", org.json.JSONArray(ch.perms)).put("interest", ch.interest)
+        .put("top_pid", ch.topPid)
+        // v47: a new channel's interests (1 to 3) go with it; none = not sent (the server refuses an empty list).
+        .also { if (ch.interests.isNotEmpty()) it.put("interests", org.json.JSONArray(ch.interests)) }
         .put("rev", ch.serverRev).put("rev_seen", ch.rev).put("rx_mode", ch.rxMode).put("rx_list", org.json.JSONArray(ch.rxList))
         // New post numbers start after the ones only on this phone (never the same number twice).
         .put("first_post", (ch.posts.filter { !it.cloud }.maxOfOrNull { it.id } ?: 0) + 1)
+
+    /** What the server may see: a sealed channel's real name, description and picture stay on the phone / in the MLS log. */
+    private fun serverJson(ch: Channel): JSONObject = toJson(ch).also {
+        if (ch.e2ee) it.put("title", Txt.privateChannel).put("about", "").put("photo", "").put("photos", org.json.JSONArray())
+    }
 
     fun fromJson(o: JSONObject, owned: Boolean = o.optBoolean("owned")): Channel = Channel(
         id = o.optLong("id"), title = o.optString("title"), username = o.optString("username"),
@@ -62,13 +71,18 @@ object Cloud {
         owned = owned, createdAt = o.optLong("created_at", System.currentTimeMillis() / 1000L),
     ).also {
         it.cloud = true
+        it.prot = o.optBoolean("prot")
+        it.idleLeft = o.optInt("idle_left")
+        it.e2ee = o.optBoolean("e2ee")
         it.photoKey = o.optString("photo")
         it.photoKeys = keysOf(o.optJSONArray("photos"))
         it.interest = o.optString("interest")
+        it.interests = Interests.fromJson(o)
         it.perms = o.optJSONArray("perms")?.let { a -> (0 until a.length()).map { i -> a.optString(i) } }.orEmpty()
         it.lastText = o.optString("last_text")
         it.lastAt = o.optLong("last_at")
         it.lastPid = o.optInt("last_pid")
+        it.topPid = o.optInt("top_pid")
         it.unread = o.optInt("unread")
         it.official = o.optBoolean("official")
         it.removed = o.optString("removed")
@@ -80,15 +94,21 @@ object Cloud {
     }
 
     private fun copyDetails(from: Channel, to: Channel) {
-        to.title = from.title
-        to.about = from.about
+        // A sealed channel's server copy is generic; never overwrite the real identity kept on this phone.
+        val keepIdentity = (to.e2ee || from.e2ee) && to.title.isNotEmpty() && to.title != Txt.privateChannel && to.title != "قناة خاصة"
+        if (!keepIdentity) {
+            to.title = from.title
+            to.about = from.about
+        }
         to.username = from.username
         to.isPublic = from.isPublic
+        if (from.e2ee) to.e2ee = true
         to.subscribers = from.subscribers
         if (to.owned) to.inviteLink = from.inviteLink.ifEmpty { to.inviteLink }
         to.lastText = from.lastText
         to.lastAt = from.lastAt
         to.lastPid = from.lastPid
+        to.topPid = from.topPid
         to.official = from.official
         to.serverRev = from.serverRev
         to.rxMode = from.rxMode
@@ -97,11 +117,14 @@ object Cloud {
             to.removed = from.removed
             if (from.removed.isNotEmpty()) to.posts.clear()
         }
-        to.photoKeys = from.photoKeys
+        if (!keepIdentity) to.photoKeys = from.photoKeys
         to.perms = from.perms
         to.verified = from.verified
-        if (from.interest.isNotEmpty() || to.owned) to.interest = from.interest
-        if (from.photoKey != to.photoKey) {
+        if (from.interest.isNotEmpty() || to.owned) {
+            to.interest = from.interest
+            to.interests = from.interests
+        }
+        if (!keepIdentity && from.photoKey != to.photoKey) {
             to.photoKey = from.photoKey
             if (from.photoKey.isEmpty() && !to.owned) to.photoPath = null
         }
@@ -157,8 +180,9 @@ object Cloud {
             }
             Api.call(app, "POST", "/v1/channels/mine", JSONObject()) { r ->
                 syncing = false
-                if (!r.ok || Session.key(app) != uid) return@call done(false)
+                if (!r.ok || Session.key(app) != uid) { listSynced = true; return@call done(false) }
                 lastSync = System.currentTimeMillis()
+                listSynced = true
                 Demo.load(app)
                 val list = r.data?.optJSONArray("channels")
                 val seen = HashSet<Long>()
@@ -186,6 +210,9 @@ object Cloud {
                 pushLocalOnly(app)
                 Demo.channels.filter { it.owned && it.cloud && it.posts.any { p -> pushable(app, it, p) } }.forEach { pushOldPosts(app, it) }
                 fetchPictures(app)
+                // v46: the list says which channels have a story now: the stories row follows it (asks only if
+                // that changed, or its last try failed), after signing in and after coming back too.
+                StoriesBar.warm(app, ifChanged = true)
                 done(true)
             }
         }
@@ -202,11 +229,12 @@ object Cloud {
 
     /** done(null) = saved on the server; otherwise the error code. */
     fun create(ctx: Context, ch: Channel, done: (String?) -> Unit) {
-        Api.call(ctx, "POST", "/v1/channels/create", toJson(ch)) { r ->
+        Api.call(ctx, "POST", "/v1/channels/create", serverJson(ch)) { r ->
             if (r.ok) {
                 r.data?.optJSONObject("channel")?.let { copyDetails(fromJson(it, owned = true), ch) }
                 ch.cloud = true
                 fresh[ch.id] = System.currentTimeMillis()
+                if (ch.e2ee) E2ee.makeGroup(ctx, ch)
             }
             done(if (r.ok) null else r.error ?: "network")
         }
@@ -214,7 +242,10 @@ object Cloud {
 
     fun update(ctx: Context, ch: Channel, done: (String?) -> Unit) {
         if (!ch.cloud) return create(ctx, ch, done)
-        Api.call(ctx, "POST", "/v1/channels/update", toJson(ch)) { r -> done(if (r.ok) null else r.error ?: "network") }
+        Api.call(ctx, "POST", "/v1/channels/update", serverJson(ch)) { r ->
+            if (r.ok && ch.e2ee) E2ee.sendMeta(ctx, ch)
+            done(if (r.ok) null else r.error ?: "network")
+        }
     }
 
     fun delete(ctx: Context, ch: Channel, done: (String?) -> Unit) {
@@ -238,6 +269,7 @@ object Cloud {
             fresh[ch.id] = System.currentTimeMillis()
         }
         Demo.save(app)
+        E2ee.topUp(app)
         val body = JSONObject().put("id", ch.id).put("invite", ch.inviteLink)
         Api.call(app, "POST", if (value) "/v1/channels/join" else "/v1/channels/leave", body) { r ->
             when {
@@ -367,20 +399,24 @@ object Cloud {
     }
 
     /** The newest 50 posts from the server, merged in. done(true) when something changed. */
+    private val loadingPosts = HashSet<Long>()
+
     fun loadPosts(ctx: Context, ch: Channel, quick: Boolean = false, done: (Boolean) -> Unit) {
         if (!Backend.REMOTE || !ch.cloud) return done(false)
+        if (ch.e2ee) return E2ee.sync(ctx, ch, done)
         // While a post of yours is on its way, wait (it would show twice for a moment).
         if (ch.posts.any { it.pending == 1 }) return done(false)
+        if (!loadingPosts.add(ch.id)) return done(false)
         val app = ctx.applicationContext
         val body = JSONObject().put("channel", ch.id)
         // Quick: "is there anything newer than my copy?" (one read on the server when nothing changed).
         if (quick && ch.posts.any { it.cloud } && !ChBan.has(app, ch.id)) body.put("rev", ch.rev)
-        Api.call(app, "POST", "/v1/posts/list", body) { r -> applyPosts(app, ch, r, done) }
+        Api.call(app, "POST", "/v1/posts/list", body) { r -> loadingPosts.remove(ch.id); applyPosts(app, ch, r, done) }
     }
 
     /** The body of a quick "anything newer?" ask for [ch] (null = this channel can't be asked now). */
     fun quickBody(app: Context, ch: Channel): JSONObject? {
-        if (!Backend.REMOTE || !ch.cloud || ch.posts.any { it.pending == 1 }) return null
+        if (!Backend.REMOTE || !ch.cloud || ch.e2ee || ch.posts.any { it.pending == 1 }) return null
         val body = JSONObject().put("channel", ch.id)
         if (ch.posts.any { it.cloud } && !ChBan.has(app, ch.id)) body.put("rev", ch.rev)
         return body
@@ -389,6 +425,7 @@ object Cloud {
     /** One channel's answer (from /v1/posts/list or one part of /v1/posts/batch) applied to the copy on the phone. */
     fun applyPosts(app: Context, ch: Channel, r: ApiResult, done: (Boolean) -> Unit) {
         run {
+            if (r.ok) retryDeletes(app, ch.id)
             // Deleted while you had it open (by its owner, by Passkal, or its owner was banned).
             if (r.code == 410 && r.error?.startsWith("removed_") == true) {
                 markRemoved(app, ch, r.error.removePrefix("removed_"))
@@ -408,8 +445,10 @@ object Cloud {
             val arr = r.data?.optJSONArray("posts")
             if (!r.ok || arr == null) return@run done(false)
             val mineMap = r.data.optJSONObject("mine")
-            val got = (0 until arr.length()).map { postFromServer(app, arr.getJSONObject(it)).also { p -> p.myRx = mineMap?.optString(p.id.toString()).orEmpty() } }.filter { it.call.isEmpty() }
+            val got = (0 until arr.length()).map { postFromServer(app, arr.getJSONObject(it)).also { p -> p.myRx = mineMap?.optString(p.id.toString()).orEmpty() } }.filter { it.call.isEmpty() }.filter { !Tombs.has(it.id) && !PendingDel.has(app, ch.id, it.id) }
             var changed = false
+            // v45: the Passkal team's notices to this person only (with the first page of the Passkal channel).
+            if (Notices45.isFor(ch)) r.data.optJSONArray("notices")?.let { na -> if (Notices45.apply(app, na)) changed = true }
             val rev = r.data.optLong("rev", -1L)
             if (rev >= 0 && ch.rev != rev) {
                 ch.rev = rev
@@ -477,9 +516,20 @@ object Cloud {
             val ids = got.map { it.id }.toSet()
             val oldest = got.minOfOrNull { it.id } ?: Int.MAX_VALUE
             val more = r.data?.optBoolean("more") == true
+            // v47: from here on the phone's copy is the server's (for the unread count).
+            ReadMarks.loaded(ch.id, if (!more) 0 else oldest)
             val gone = ch.posts.filter { it.cloud && it.id !in ids && (it.id >= oldest || (got.isEmpty() && !more)) }
             if (gone.isNotEmpty()) {
                 ch.posts.removeAll(gone)
+                Playback.gone(ch, gone)
+                changed = true
+            }
+            // v63: the newest number is what the server shows now (a deleted post is no longer "new").
+            val topNow = got.maxOfOrNull { it.id } ?: 0
+            if (topNow < ch.lastPid && (got.isNotEmpty() || !more)) {
+                ch.lastPid = topNow
+                ch.topPid = minOf(ch.topPid, maxOf(topNow, ch.posts.filter { it.cloud }.maxOfOrNull { it.id } ?: 0))
+                ReadMarks.count(app, ch)
                 changed = true
             }
             if (changed) {
@@ -489,6 +539,77 @@ object Cloud {
             }
             done(changed)
         }
+    }
+
+    /** One live event from the pulse line, applied at once (no fetch). False = fall back to fetching. */
+    fun applyEv(app: Context, ch: Channel, k: String, ev: JSONObject): Boolean {
+        if (ch.e2ee || !ch.cloud) return false
+        var changed = false
+        when (k) {
+            "post", "edit" -> {
+                val o = ev.optJSONObject("post") ?: return false
+                if (Tombs.has(o.optInt("id")) || PendingDel.has(app, ch.id, o.optInt("id"))) return true
+                val s = postFromServer(app, o)
+                val here = ch.posts.firstOrNull { it.cloud && it.id == s.id }
+                if (here == null) {
+                    if (k == "edit") return false
+                    ch.posts.add(s); changed = true
+                } else if (here.text != s.text || here.edited != s.edited || here.ents != s.ents || (here.media == null && s.media != null)) {
+                    here.text = s.text; here.edited = s.edited; here.ents = s.ents
+                    if (here.media == null) here.media = s.media
+                    if (s.album.isNotEmpty()) here.album = s.album
+                    changed = true
+                }
+                if (s.id >= ch.lastPid) {
+                    ch.lastPid = s.id; ch.topPid = maxOf(ch.topPid, s.id)
+                    // The chat-list preview, spoilers hidden exactly as the server hides them.
+                    val chars = s.text.toCharArray()
+                    try {
+                        val ents = org.json.JSONArray(s.ents.ifEmpty { "[]" })
+                        for (i in 0 until ents.length()) {
+                            val e = ents.optJSONObject(i) ?: continue
+                            if (e.optString("t") == "s") for (j in e.optInt("o") until minOf(chars.size, e.optInt("o") + e.optInt("n"))) if (!chars[j].isWhitespace()) chars[j] = '▒'
+                        }
+                    } catch (e: Throwable) { }
+                    ch.lastText = String(chars).take(200).ifEmpty {
+                        when (s.media?.kind) { "photo" -> "🖼"; "voice" -> "🎤"; "video" -> "🎬"; null -> ""; else -> "📎" }
+                    }
+                    ch.lastAt = maxOf(ch.lastAt, s.date)
+                }
+            }
+            "del" -> {
+                val ids = HashSet<Int>()
+                ev.optJSONArray("pids")?.let { a -> for (i in 0 until a.length()) ids.add(a.optInt(i)) }
+                if (ev.optInt("pid") > 0) ids.add(ev.optInt("pid"))
+                if (ids.isEmpty()) return false
+                val gone = ch.posts.filter { it.cloud && it.id in ids }
+                if (gone.isNotEmpty()) { ch.posts.removeAll(gone); Playback.gone(ch, gone); changed = true }
+                if (ch.pins.any { it.id in ids }) { ch.pins = ch.pins.filter { it.id !in ids }; changed = true }
+                if (ids.any { it >= ch.lastPid }) return false // the preview needs the server's word
+            }
+            "pin" -> {
+                val a = ev.optJSONArray("pins") ?: return false
+                val known = HashMap<Int, Post>()
+                ch.pins.forEach { known[it.id] = it }
+                ch.posts.filter { it.cloud }.forEach { known[it.id] = it }
+                val pins = (0 until a.length()).map { known[a.optInt(it)] }
+                if (pins.any { it == null }) return false
+                ch.pins = pins.filterNotNull(); changed = true
+            }
+            "rx" -> {
+                val here = ch.posts.firstOrNull { it.cloud && it.id == ev.optInt("pid") } ?: return true
+                if (!Rx12.busy(ch.id, here.id)) { here.rx = Rx12.parse(ev.optJSONObject("rx")); changed = true }
+            }
+            else -> return false
+        }
+        if (changed) {
+            ch.posts.sortBy { it.id }
+            ch.version++
+            ReadMarks.count(app, ch)
+            Demo.save(app)
+            onChange?.invoke()
+        }
+        return true
     }
 
     /** The owner pins a post on top of the channel (3 at most) or unpins it. done(null) = done. */
@@ -507,8 +628,13 @@ object Cloud {
 
     private fun createPost(ctx: Context, ch: Channel, text: String, media: JSONObject?, date: Long?, tries: Int = 0, ents: String = "", done: (Post?, String?) -> Unit) {
         // v35: a caption may carry its formatting (RichCap) from the photo / video / album boxes.
-        val shown = RichCap.text(text)
-        val format = ents.ifEmpty { RichCap.ents(text) }
+        if (ch.e2ee) {
+            if (media != null) return done(null, "e2ee_media")
+            return E2ee.send(ctx, ch, text, done)
+        }
+        val fitted = Ents.fit(RichCap.text(text), ents.ifEmpty { RichCap.ents(text) })
+        val shown = fitted.first
+        val format = fitted.second
         val body = JSONObject().put("channel", ch.id).put("text", shown)
         if (silentOn(ctx, ch.id)) body.put("silent", true)
         if (format.startsWith("[")) body.put("ents", org.json.JSONArray(format))
@@ -625,8 +751,9 @@ object Cloud {
     }
 
     fun createAlbum(ctx: Context, ch: Channel, text: String, album: org.json.JSONArray, tries: Int, done: (Post?, String?) -> Unit) {
-        val body = JSONObject().put("channel", ch.id).put("text", RichCap.text(text)).put("album", album)
-        RichCap.ents(text).let { if (it.startsWith("[")) body.put("ents", org.json.JSONArray(it)) }
+        val fitted = Ents.fit(RichCap.text(text), RichCap.ents(text))
+        val body = JSONObject().put("channel", ch.id).put("text", fitted.first).put("album", album)
+        fitted.second.let { if (it.startsWith("[")) body.put("ents", org.json.JSONArray(it)) }
         if (silentOn(ctx, ch.id)) body.put("silent", true)
         Api.call(ctx, "POST", "/v1/posts/create", body) { r ->
             val o = r.data?.optJSONObject("post")
@@ -681,24 +808,43 @@ object Cloud {
     }
 
     fun editPost(ctx: Context, ch: Channel, post: Post, text: String, ents: String = "", done: (String?) -> Unit) {
-        val body = JSONObject().put("channel", ch.id).put("id", post.id).put("text", text)
-        if (ents.startsWith("[")) body.put("ents", org.json.JSONArray(ents))
+        val fitted = Ents.fit(text, ents)
+        val body = JSONObject().put("channel", ch.id).put("id", post.id).put("text", fitted.first)
+        if (fitted.second.startsWith("[")) body.put("ents", org.json.JSONArray(fitted.second))
         Api.call(ctx, "POST", "/v1/posts/edit", body) { r -> done(if (r.ok) null else r.error ?: "network") }
     }
 
     fun deletePosts(ctx: Context, ch: Channel, list: List<Post>, done: (String?) -> Unit) {
-        val ids = org.json.JSONArray()
-        list.filter { it.cloud }.take(50).forEach { ids.put(it.id) }
-        if (ids.length() == 0) return done(null)
-        Api.call(ctx, "POST", "/v1/posts/delete_many", JSONObject().put("channel", ch.id).put("ids", ids)) { r ->
-            done(if (r.ok) null else r.error ?: "network")
-        }
+        list.forEach { Tombs.add(it.id) }
+        list.filter { it.cloud }.forEach { PendingDel.add(ctx, ch.id, it.id) }
+        done(null)
+        retryDeletes(ctx, ch.id)
     }
 
     fun deletePost(ctx: Context, ch: Channel, post: Post, done: (String?) -> Unit) {
+        Tombs.add(post.id)
         if (!post.cloud) return done(null)
-        Api.call(ctx, "POST", "/v1/posts/delete", JSONObject().put("channel", ch.id).put("id", post.id)) { r ->
-            done(if (r.ok || r.code == 404) null else r.error ?: "network")
+        PendingDel.add(ctx, ch.id, post.id)
+        done(null)
+        retryDeletes(ctx, ch.id)
+    }
+
+    private val delBusy = HashSet<Long>()
+
+    /** Deletions stay on the phone until the server confirms them (done or already gone); each sync tries again. */
+    fun retryDeletes(ctx: Context, channel: Long) {
+        val app = ctx.applicationContext
+        val ids = PendingDel.ids(app, channel)
+        if (ids.isEmpty()) return
+        synchronized(delBusy) { if (!delBusy.add(channel)) return }
+        val arr = org.json.JSONArray()
+        ids.take(50).forEach { arr.put(it) }
+        Api.call(app, "POST", "/v1/posts/delete_many", JSONObject().put("channel", channel).put("ids", arr)) { r ->
+            synchronized(delBusy) { delBusy.remove(channel) }
+            if (r.ok || r.code == 404 || r.code == 403 || r.code == 410) {
+                ids.take(50).forEach { PendingDel.remove(app, channel, it) }
+                if (ids.size > 50) retryDeletes(app, channel)
+            }
         }
     }
 
@@ -851,6 +997,8 @@ object Cloud {
         "username_taken" -> Tx6.usernameUnavailable
         "channel_limit" -> Tx6.channelLimit
         "not_owner", "private" -> Tx6.errGeneric
+        "e2ee_media" -> Tx63.e2eeMedia
+        "waiting" -> Tx63.e2eeWait
         "bad_name", "bad_title", "bad_text" -> Tx6.badText
         "photo_day_limit" -> Tx6.photoDayLimit
         "video_not_allowed" -> Tx6.videoNotAllowed
@@ -870,7 +1018,8 @@ object Cloud {
         "removed_deleted", "removed_violation" -> Tx6.channelDeletedNote
         "channel_banned" -> Tx6.chBannedShort
         "ban_limit" -> Tx6.banLimit
-        "bad_link", "bad_format" -> Tx6.linkBad
+        "bad_link" -> Tx6.linkBad
+        "bad_format" -> Tx6.errGeneric
         // v35
         "restricted" -> Tx35.restrictedYou
         "feature_off" -> Tx35.featureOff
@@ -881,14 +1030,34 @@ object Cloud {
         "story_day_limit" -> Tx35.storyDayLimit
         "video_too_long" -> Tx35.storyTooLong
         "channel_full" -> Tx35.channelFull
+        "channels_limit" -> Tx65.channelsLimit
+        "member_channels_limit" -> Tx65.memberChannelsLimit
+        "report_blocked" -> Tx61.blocked
+        "already" -> Tx61.already
+        "bad_interest" -> Tx47.catNeed
         "bad_time" -> Tx6.errGeneric
         else -> Tx6.serverError(code)
     }
 }
 
-/** The newest post you've seen in each channel (this account, this phone): unread = what's newer. */
+/**
+ * The newest post you've seen in each channel (this account, this phone): unread = what's newer.
+ * v47: the mark never goes back. Before, deleting posts (by hand or the channel's auto-delete) lowered the
+ * channel's newest number (last_pid, even to 0); opening the channel then put the mark that low, and the next
+ * post counted every number since (20, 24…) while the chat held one message. Now the mark only goes up, starts
+ * at the highest number the server ever gave (top_pid), and the count is the posts really there when the phone
+ * has them all (deleted numbers in between aren't messages).
+ */
 object ReadMarks {
     private fun p(ctx: Context) = ctx.getSharedPreferences("passkal_v8_read_" + Session.key(ctx).take(16), Context.MODE_PRIVATE)
+
+    /** Per channel: from which post number the phone's copy matches the server's (the last page it got). */
+    private val whole = HashMap<Long, Int>()
+
+    /** [from] = the oldest post number of a page just got from the server (0 = it has every post). */
+    fun loaded(chId: Long, from: Int) {
+        whole[chId] = from
+    }
 
     /** Unread count for [ch]. A channel seen for the first time starts at 0 (old posts aren't "new"). */
     fun count(ctx: Context, ch: Channel) {
@@ -898,16 +1067,82 @@ object ReadMarks {
         }
         val prefs = p(ctx)
         val key = "r_${ch.id}"
-        if (!prefs.contains(key)) prefs.edit().putInt(key, ch.lastPid).apply()
-        val seen = prefs.getInt(key, ch.lastPid)
-        val newest = maxOf(ch.lastPid, ch.posts.filter { it.cloud }.maxOfOrNull { it.id } ?: 0)
-        ch.unread = (newest - seen).coerceAtLeast(0)
+        val cloud = ch.posts.filter { it.cloud }
+        val localMax = cloud.maxOfOrNull { it.id } ?: 0
+        val newest = maxOf(ch.lastPid, localMax)
+        if (!prefs.contains(key)) {
+            if (maxOf(newest, ch.topPid) <= 0) {
+                ch.unread = 0
+                return
+            }
+            prefs.edit().putInt(key, maxOf(newest, ch.topPid)).apply()
+        }
+        val seen = prefs.getInt(key, newest)
+        if (newest <= seen) {
+            ch.unread = 0
+            return
+        }
+        val from = whole[ch.id]
+        ch.unread = if (from != null && from <= seen + 1) {
+            // The phone has every post after the mark: count them, plus newer ones it hasn't got yet.
+            cloud.count { it.id > seen } + (ch.lastPid - localMax).coerceAtLeast(0)
+        } else {
+            newest - seen
+        }
     }
 
-    /** You opened / looked at the channel: everything in it is seen. */
+    /** Id of the first post newer than the read mark (0 = nothing unread / first visit). */
+    fun firstUnread(ctx: Context, ch: Channel): Int {
+        if (ch.owned) return 0
+        val prefs = p(ctx)
+        val key = "r_${ch.id}"
+        if (!prefs.contains(key)) return 0
+        val seen = prefs.getInt(key, 0)
+        return ch.posts.filter { it.cloud && it.id > seen }.minOfOrNull { it.id } ?: 0
+    }
+
+    /** You opened / looked at the channel: everything in it is seen (the mark never goes back). */
     fun seen(ctx: Context, ch: Channel) {
-        val newest = maxOf(ch.lastPid, ch.posts.filter { it.cloud }.maxOfOrNull { it.id } ?: 0)
-        p(ctx).edit().putInt("r_${ch.id}", newest).apply()
+        val newest = maxOf(ch.lastPid, ch.topPid, ch.posts.filter { it.cloud }.maxOfOrNull { it.id } ?: 0)
+        val prefs = p(ctx)
+        val key = "r_${ch.id}"
+        val old = prefs.getInt(key, 0)
+        if (newest > old || !prefs.contains(key)) prefs.edit().putInt(key, maxOf(newest, old)).apply()
         ch.unread = 0
+    }
+}
+
+
+/** Posts just deleted here: a check that was already on its way must not bring them back for a moment (v57). */
+object PendingDel {
+    private const val P = "passkal_v63_pdel"
+    private fun sp(c: Context) = c.getSharedPreferences(P, Context.MODE_PRIVATE)
+    fun add(c: Context, ch: Long, id: Int) {
+        val s = (sp(c).getStringSet("k", emptySet()) ?: emptySet()).toMutableSet()
+        s.add("$ch:$id")
+        sp(c).edit().putStringSet("k", s).apply()
+    }
+    fun remove(c: Context, ch: Long, id: Int) {
+        val s = (sp(c).getStringSet("k", emptySet()) ?: emptySet()).toMutableSet()
+        if (s.remove("$ch:$id")) sp(c).edit().putStringSet("k", s).apply()
+    }
+    fun ids(c: Context, ch: Long): List<Int> =
+        (sp(c).getStringSet("k", emptySet()) ?: emptySet()).mapNotNull { it.split(":").let { p -> if (p.size == 2 && p[0] == ch.toString()) p[1].toIntOrNull() else null } }
+    private var cache: Set<String> = emptySet()
+    private var at = 0L
+    fun has(c: Context, ch: Long, id: Int): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - at > 1500) { cache = sp(c).getStringSet("k", emptySet()) ?: emptySet(); at = now }
+        return "$ch:$id" in cache
+    }
+}
+
+object Tombs {
+    private val gone = HashMap<Int, Long>()
+    fun add(id: Int) { if (id > 0) synchronized(gone) { gone[id] = System.currentTimeMillis() + 90_000L } }
+    fun drop(id: Int) { synchronized(gone) { gone.remove(id) } }
+    fun has(id: Int): Boolean = synchronized(gone) {
+        val t = gone[id] ?: return false
+        if (t < System.currentTimeMillis()) { gone.remove(id); false } else true
     }
 }
